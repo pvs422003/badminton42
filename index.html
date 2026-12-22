@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Badminton 2.5D Mobile Arena</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="mobile-shell">
+    <header class="top-hud">
+      <div class="score-strip">
+        <div class="player-stat p1-stat">
+          <div class="stat-top">
+            <span class="name-tag">BAN</span>
+            <span class="serve-pill" id="p1ServeTag">GIAO</span>
+            <span class="score-num" id="p1Score">0</span>
+          </div>
+          <div class="stamina-wrap">
+            <span class="stamina-label">TL</span>
+            <div class="stamina-track">
+              <div class="stamina-fill p1-stamina" id="p1StaminaBar"></div>
+            </div>
+            <span class="stamina-val" id="p1StaminaVal">100</span>
+          </div>
+        </div>
+
+        <div class="center-telemetry">
+          <span class="shot-badge" id="shotBadge">SAN SANG</span>
+          <span class="speed-val" id="speedReadout">0 km/h</span>
+          <span class="rally-val">Luot: <strong id="rallyCount">0</strong></span>
+        </div>
+
+        <div class="player-stat p2-stat">
+          <div class="stat-top">
+            <span class="score-num" id="p2Score">0</span>
+            <span class="serve-pill" id="p2ServeTag">GIAO</span>
+            <span class="name-tag">AI</span>
+          </div>
+          <div class="stamina-wrap">
+            <span class="stamina-val" id="p2StaminaVal">100</span>
+            <div class="stamina-track">
+              <div class="stamina-fill p2-stamina" id="p2StaminaBar"></div>
+            </div>
+            <span class="stamina-label">TL</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="quick-bar">
+        <select id="modeSelect" class="mini-ctrl" aria-label="Che do">
+          <option value="match">Tran 21 diem</option>
+          <option value="practice">Tap tu do</option>
+        </select>
+        <select id="difficultySelect" class="mini-ctrl" aria-label="Do kho AI">
+          <option value="easy">AI: De</option>
+          <option value="medium" selected>AI: Vua</option>
+          <option value="hard">AI: Kho</option>
+        </select>
+        <button type="button" id="soundBtn" class="mini-ctrl active">Am: Bat</button>
+        <button type="button" id="pauseBtn" class="mini-ctrl">Dung</button>
+        <button type="button" id="restartBtn" class="mini-ctrl">Lai</button>
+      </div>
+    </header>
+
+    <main class="court-stage" id="courtStage">
+      <canvas id="gameCanvas"></canvas>
+
+      <div class="status-toast hidden" id="statusToast"></div>
+
+      <div class="overlay-modal hidden" id="overlayModal">
+        <div class="modal-card">
+          <h2 id="modalTitle">TAM DUNG</h2>
+          <p id="modalDesc">Nhan Tiep tuc de quay lai tran dau.</p>
+          <div class="modal-actions">
+            <button type="button" id="modalPrimaryBtn" class="modal-btn primary">Tiep tuc</button>
+            <button type="button" id="modalRestartBtn" class="modal-btn">Dau lai</button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <section class="touch-deck">
+      <div class="joystick-col">
+        <div class="joystick-base" id="joystickBase">
+          <div class="joystick-crosshair"></div>
+          <div class="joystick-knob" id="joystickKnob"></div>
+        </div>
+        <span class="deck-hint">DI CHUYEN</span>
+      </div>
+
+      <div class="power-col">
+        <div class="charge-meter-box">
+          <span class="charge-title">LUC PHAT</span>
+          <div class="charge-bar-vertical">
+            <div class="charge-bar-fill" id="chargeBarFill"></div>
+          </div>
+          <span class="charge-pct" id="chargePctLabel">0%</span>
+        </div>
+      </div>
+
+      <div class="actions-col">
+        <div class="action-top-row">
+          <button type="button" class="shot-pad smash-pad" id="btnSmash" data-shot="smash">
+            <span class="pad-ring"></span>
+            <span class="pad-aim-dot"></span>
+            <span class="pad-title">SMASH</span>
+            <span class="pad-sub">-TL / GIU + KEO</span>
+          </button>
+        </div>
+
+        <div class="action-bottom-row">
+          <button type="button" class="shot-pad drop-pad" id="btnDrop" data-shot="drop">
+            <span class="pad-ring"></span>
+            <span class="pad-aim-dot"></span>
+            <span class="pad-title">BO NHO</span>
+            <span class="pad-sub">SAT LUOI + KEO</span>
+          </button>
+
+          <button type="button" class="shot-pad clear-pad" id="btnClear" data-shot="clear">
+            <span class="pad-ring"></span>
+            <span class="pad-aim-dot"></span>
+            <span class="pad-title">PHONG</span>
+            <span class="pad-sub">GIU LUC + KEO</span>
+          </button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
