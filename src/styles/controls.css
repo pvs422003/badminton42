@@ -1,38 +1,39 @@
 #controls-layer {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 36dvh;
-  max-height: 280px;
-  min-height: 205px;
+  inset: 0;
   z-index: 20;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  align-items: end;
-  padding: 0 14px calc(env(safe-area-inset-bottom, 0px) + 14px);
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding: 0
+    max(22px, calc(env(safe-area-inset-right, 0px) + 18px))
+    max(16px, calc(env(safe-area-inset-bottom, 0px) + 14px))
+    max(22px, calc(env(safe-area-inset-left, 0px) + 18px));
   pointer-events: none;
 }
 
 .joystick-zone {
   position: relative;
-  width: 100%;
-  height: 100%;
+  width: 36dvw;
+  max-width: 320px;
+  height: 66dvh;
+  max-height: 270px;
+  min-height: 165px;
   pointer-events: auto;
   touch-action: none;
 }
 
 .joystick-base {
   position: absolute;
-  left: 74px;
+  left: 84px;
   top: calc(100% - 76px);
-  width: 118px;
-  height: 118px;
-  margin-left: -59px;
-  margin-top: -59px;
+  width: 116px;
+  height: 116px;
+  margin-left: -58px;
+  margin-top: -58px;
   border-radius: 50%;
-  background: rgba(15, 23, 42, 0.42);
-  border: 2px solid rgba(148, 163, 184, 0.36);
+  background: rgba(15, 23, 42, 0.44);
+  border: 2px solid rgba(148, 163, 184, 0.38);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -40,7 +41,7 @@
 }
 
 .joystick-base.is-active {
-  border-color: rgba(56, 189, 248, 0.85);
+  border-color: rgba(56, 189, 248, 0.88);
 }
 
 .joystick-knob {
@@ -48,29 +49,27 @@
   height: 48px;
   border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, #e0f2fe, #38bdf8 65%, #0284c7);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
   will-change: transform;
 }
 
+/* Ergonomic landscape thumb-arc diamond cluster on right margin */
 .shot-buttons {
   position: relative;
-  height: 100%;
-  display: grid;
-  grid-template-columns: repeat(2, 74px);
-  grid-template-rows: repeat(2, 74px);
-  justify-content: end;
-  align-content: end;
-  gap: 10px;
+  width: 196px;
+  height: 184px;
+  margin-right: 10px;
+  margin-bottom: 4px;
   pointer-events: none;
 }
 
 .shot-btn {
-  position: relative;
-  width: 74px;
-  height: 74px;
+  position: absolute;
+  width: 72px;
+  height: 72px;
   border-radius: 50%;
   border: 2px solid rgba(248, 250, 252, 0.3);
-  background: rgba(15, 23, 42, 0.74);
+  background: rgba(15, 23, 42, 0.76);
   color: var(--text-primary);
   display: flex;
   flex-direction: column;
@@ -81,32 +80,36 @@
   touch-action: none;
   cursor: pointer;
   padding: 0;
+  backdrop-filter: blur(6px);
   transition: transform 90ms ease, box-shadow 120ms ease, border-color 120ms ease;
   --charge-pct: 0%;
 }
 
-.shot-btn--jump {
-  grid-column: 1;
-  grid-row: 1;
-  border-color: rgba(167, 139, 250, 0.72);
-}
-
+/* Gamepad diamond layout: Top=SMASH, Left=NHAY, Bottom=BO NHO, Right=PHONG */
 .shot-btn--smash {
-  grid-column: 2;
-  grid-row: 1;
-  border-color: rgba(250, 204, 21, 0.68);
+  top: 0;
+  left: 62px;
+  width: 76px;
+  height: 76px;
+  border-color: rgba(250, 204, 21, 0.74);
 }
 
-.shot-btn--drop {
-  grid-column: 1;
-  grid-row: 2;
-  border-color: rgba(74, 222, 128, 0.62);
+.shot-btn--jump {
+  top: 56px;
+  left: 0;
+  border-color: rgba(167, 139, 250, 0.75);
 }
 
 .shot-btn--clear {
-  grid-column: 2;
-  grid-row: 2;
-  border-color: rgba(56, 189, 248, 0.65);
+  top: 56px;
+  right: 0;
+  border-color: rgba(56, 189, 248, 0.7);
+}
+
+.shot-btn--drop {
+  bottom: 0;
+  left: 62px;
+  border-color: rgba(74, 222, 128, 0.66);
 }
 
 .btn-fill {
@@ -121,7 +124,7 @@
 }
 
 .shot-btn--jump .btn-fill {
-  background: rgba(167, 139, 250, 0.32);
+  background: rgba(167, 139, 250, 0.34);
 }
 
 .shot-btn--drop .btn-fill {
@@ -129,7 +132,7 @@
 }
 
 .shot-btn--smash .btn-fill {
-  background: rgba(250, 204, 21, 0.46);
+  background: rgba(250, 204, 21, 0.48);
 }
 
 .btn-label,
@@ -154,19 +157,19 @@
 }
 
 .shot-btn.is-charging {
-  transform: scale(1.07);
+  transform: scale(1.08);
   box-shadow: 0 0 18px rgba(56, 189, 248, 0.45);
 }
 
 .shot-btn--smash.is-charging {
-  box-shadow: 0 0 20px rgba(250, 204, 21, 0.55);
+  box-shadow: 0 0 22px rgba(250, 204, 21, 0.58);
 }
 
 .shot-btn--jump.is-airborne {
   border-color: #facc15;
-  background: rgba(109, 40, 217, 0.75);
+  background: rgba(109, 40, 217, 0.78);
   box-shadow: 0 0 18px rgba(167, 139, 250, 0.65);
-  transform: scale(1.05);
+  transform: scale(1.06);
 }
 
 .shot-btn.is-locked {
@@ -174,15 +177,53 @@
   background: rgba(127, 29, 29, 0.72);
 }
 
-@media (max-width: 360px) {
+/* Compact scaling for short landscape mobile screens (e.g. 340px-400px height) */
+@media (max-height: 415px) {
+  .joystick-base {
+    left: 72px;
+    top: calc(100% - 64px);
+    width: 102px;
+    height: 102px;
+    margin-left: -51px;
+    margin-top: -51px;
+  }
+
+  .joystick-knob {
+    width: 42px;
+    height: 42px;
+  }
+
   .shot-buttons {
-    grid-template-columns: repeat(2, 66px);
-    grid-template-rows: repeat(2, 66px);
-    gap: 8px;
+    width: 174px;
+    height: 162px;
+    margin-right: 6px;
+    margin-bottom: 0;
   }
 
   .shot-btn {
+    width: 62px;
+    height: 62px;
+  }
+
+  .shot-btn--smash {
+    left: 55px;
     width: 66px;
     height: 66px;
+  }
+
+  .shot-btn--jump {
+    top: 49px;
+  }
+
+  .shot-btn--clear {
+    top: 49px;
+  }
+
+  .shot-btn--drop {
+    left: 56px;
+  }
+
+  .btn-label {
+    font-size: 10px;
   }
 }

@@ -161,8 +161,9 @@ export class BadmintonEngine {
   private cameraShakeTime = 0;
   private cameraShakeIntensity = 0;
   private cameraZoomBoost = 0;
-  private baseCamPos = new THREE.Vector3(0, 7.6, 11.4);
-  private baseLookAt = new THREE.Vector3(0, 0.9, -0.75);
+  private baseCamPos = new THREE.Vector3(0, 8.45, 13.95);
+  private baseLookAt = new THREE.Vector3(0, 0.75, 0.05);
+  private shuttleLookTemp = new THREE.Vector3();
 
   private homeLandingActive = false;
   private homeLandingX = 0;
@@ -422,22 +423,29 @@ export class BadmintonEngine {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = aspect;
 
-    if (aspect < 0.52) {
+    if (aspect >= 1.85) {
+      // Wide landscape smartphones (19.5:9 / 20:9 / 21:9)
+      this.camera.fov = 47;
+      this.baseCamPos.set(0, 8.65, 14.35);
+      this.baseLookAt.set(0, 0.72, 0.12);
+    } else if (aspect >= 1.35) {
+      // Standard 16:9 / 16:10 landscape phones & desktop
+      this.camera.fov = 45;
+      this.baseCamPos.set(0, 8.4, 13.85);
+      this.baseLookAt.set(0, 0.76, 0.0);
+    } else if (aspect >= 0.95) {
+      // Tablets & near-square viewports
+      this.camera.fov = 45;
+      this.baseCamPos.set(0, 8.2, 13.15);
+      this.baseLookAt.set(0, 0.8, -0.35);
+    } else if (aspect >= 0.6) {
+      this.camera.fov = 49;
+      this.baseCamPos.set(0, 8.3, 12.4);
+      this.baseLookAt.set(0, 0.82, -0.65);
+    } else {
       this.camera.fov = 52;
       this.baseCamPos.set(0, 8.7, 13.0);
       this.baseLookAt.set(0, 0.75, -0.65);
-    } else if (aspect < 0.62) {
-      this.camera.fov = 48;
-      this.baseCamPos.set(0, 8.1, 12.1);
-      this.baseLookAt.set(0, 0.85, -0.7);
-    } else if (aspect < 0.85) {
-      this.camera.fov = 44;
-      this.baseCamPos.set(0, 7.6, 11.4);
-      this.baseLookAt.set(0, 0.9, -0.75);
-    } else {
-      this.camera.fov = 41;
-      this.baseCamPos.set(0, 7.4, 11.1);
-      this.baseLookAt.set(0, 0.9, -0.8);
     }
 
     this.camera.updateProjectionMatrix();
@@ -584,29 +592,38 @@ export class BadmintonEngine {
   }
 
   private updateShowcaseCamera(dt: number): void {
-    const smooth = Math.min(1, dt * 6);
-    let tx = 0;
-    let ty = 1.68;
-    let tz = 5.45;
-    let lx = 0;
-    let ly = 0.96;
-    let lz = 2.6;
+    const smooth = Math.min(1, dt * 6.5);
+    const isLandscape = this.camera.aspect >= 1.05;
+
+    let dist = 2.95;
+    let baseTx = 0;
+    let ty = 1.24;
+    let baseLx = 0;
+    let ly = 1.02;
+    const lz = 2.6;
 
     if (this.showcaseFocus === 'racket') {
-      tx = 0.42;
-      ty = 1.62;
-      tz = 4.45;
-      lx = 0.14;
-      ly = 1.24;
-      lz = 2.6;
+      dist = 2.15;
+      baseTx = 0.24;
+      ty = 1.46;
+      baseLx = 0.08;
+      ly = 1.26;
     } else if (this.showcaseFocus === 'gear') {
-      tx = 0;
-      ty = 1.48;
-      tz = 4.95;
-      lx = 0;
-      ly = 0.92;
-      lz = 2.6;
+      dist = 2.75;
+      baseTx = 0;
+      ty = 1.18;
+      baseLx = 0;
+      ly = 0.98;
     }
+
+    const halfVertical = dist * Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5));
+    const halfHoriz = halfVertical * this.camera.aspect;
+    // Shift camera & target right in landscape so the athlete sits centered in the Left 42% Showcase Stage
+    const paneOffset = isLandscape ? halfHoriz * 0.52 : 0;
+
+    const tx = baseTx + paneOffset;
+    const tz = lz + dist;
+    const lx = baseLx + paneOffset;
 
     this.camera.position.x = THREE.MathUtils.lerp(this.camera.position.x, tx, smooth);
     this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, ty, smooth);
@@ -1544,6 +1561,7 @@ export class BadmintonEngine {
     }
 
     const snap = athlete.side === 'player' ? this.input.getSnapshot() : null;
+    this.shuttleLookTemp.set(this.shuttle.x, this.shuttle.y, this.shuttle.z);
     athlete.adapter.updateVisual(dt, {
       x: athlete.x,
       z: athlete.z,
@@ -1557,6 +1575,7 @@ export class BadmintonEngine {
       chargeRatio: snap?.charge?.powerRatio ?? 0,
       forehand: athlete.forehand,
       contactTarget: athlete.contactTarget,
+      lookTarget: this.phase === 'rally' || this.phase === 'serve_ready' ? this.shuttleLookTemp : null,
       jumpHeight: athlete.jumpHeight,
       jumpVy: athlete.jumpVy,
     });

@@ -50,6 +50,7 @@ export class LobbyController {
   private readonly recordEl: HTMLElement;
   private readonly coinsEl: HTMLElement;
   private readonly muteBtn: HTMLButtonElement;
+  private readonly fullscreenBtn: HTMLButtonElement;
   private readonly accountBtn: HTMLButtonElement;
   private readonly guestStripEl: HTMLElement;
   private readonly stageEl: HTMLElement;
@@ -87,6 +88,7 @@ export class LobbyController {
     this.recordEl = this.mustQuery('#lobby-player-record');
     this.coinsEl = this.mustQuery('#lobby-coins-val');
     this.muteBtn = this.mustQuery('#lobby-btn-mute') as HTMLButtonElement;
+    this.fullscreenBtn = this.mustQuery('#lobby-btn-fullscreen') as HTMLButtonElement;
     this.accountBtn = this.mustQuery('#lobby-btn-account') as HTMLButtonElement;
     this.guestStripEl = this.mustQuery('#lobby-guest-strip');
     this.stageEl = this.mustQuery('#lobby-stage');
@@ -124,6 +126,10 @@ export class LobbyController {
       this.muteBtn.textContent = muted ? 'AM: TAT' : 'AM: BAT';
     });
 
+    this.fullscreenBtn.addEventListener('click', () => {
+      void this.toggleFullscreenLandscape();
+    });
+
     for (const btn of this.navButtons) {
       btn.addEventListener('click', () => {
         const tab = btn.dataset.lobbyTab as LobbyTab;
@@ -159,6 +165,30 @@ export class LobbyController {
     this.stageEl.addEventListener('pointerup', endDrag);
     this.stageEl.addEventListener('pointercancel', endDrag);
     this.stageEl.addEventListener('lostpointercapture', endDrag);
+  }
+
+  private async toggleFullscreenLandscape(): Promise<void> {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+        const orient = screen.orientation as ScreenOrientation & {
+          lock?: (mode: string) => Promise<void>;
+        };
+        if (orient && typeof orient.lock === 'function') {
+          try {
+            await orient.lock('landscape');
+          } catch {
+            // Orientation lock may not be supported on desktop/iOS Safari
+          }
+        }
+        this.fullscreenBtn.textContent = 'THOAT MAN';
+      } else {
+        await document.exitFullscreen();
+        this.fullscreenBtn.textContent = 'TOAN MAN';
+      }
+    } catch {
+      this.showToast('Trinh duyet khong ho tro toan man hinh tu dong.', 'warn');
+    }
   }
 
   public setTab(tab: LobbyTab): void {

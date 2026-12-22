@@ -31,8 +31,10 @@
           </div>
 
           <div class="hud-center">
-            <span id="serve-indicator" class="serve-pill">GIAO: BAN</span>
-            <span id="match-meta-pill" class="match-meta-pill">GIAO HUU</span>
+            <div class="hud-pills-row">
+              <span id="serve-indicator" class="serve-pill">GIAO: BAN</span>
+              <span id="match-meta-pill" class="match-meta-pill">GIAO HUU</span>
+            </div>
             <div class="hud-actions">
               <button id="btn-mute" type="button" class="hud-mini-btn">AM: BAT</button>
               <button id="btn-pause" type="button" class="hud-mini-btn">DUNG</button>
@@ -129,38 +131,63 @@
             <span id="lobby-player-record" class="lobby-user-record">0T - 0B | CHUOI 0</span>
           </button>
 
+          <nav class="lobby-nav" aria-label="Dieu huong sanh">
+            <button type="button" class="lobby-nav-btn is-active" data-lobby-tab="match">THI DAU</button>
+            <button type="button" class="lobby-nav-btn" data-lobby-tab="practice">TAP LUYEN</button>
+            <button type="button" class="lobby-nav-btn" data-lobby-tab="rackets">VOT</button>
+            <button type="button" class="lobby-nav-btn" data-lobby-tab="upgrades">NANG CAP</button>
+            <button type="button" class="lobby-nav-btn" data-lobby-tab="gear">TRANG BI</button>
+          </nav>
+
           <div class="lobby-top-actions">
             <div class="lobby-coin-pill">
               <span id="lobby-coins-val">2,500 XU</span>
             </div>
             <button id="lobby-btn-account" type="button" class="lobby-mini-btn">DANG NHAP</button>
+            <button id="lobby-btn-fullscreen" type="button" class="lobby-mini-btn">TOAN MAN</button>
             <button id="lobby-btn-mute" type="button" class="lobby-mini-btn">AM: BAT</button>
           </div>
         </header>
 
-        <button id="lobby-guest-strip" type="button" class="lobby-guest-strip is-hidden">
-          DANG CHOI KHACH - NHAN DE DANG KY LUU TIEN &amp; TRANG BI
-        </button>
+        <div class="lobby-body">
+          <div class="lobby-stage-col">
+            <button id="lobby-guest-strip" type="button" class="lobby-guest-strip is-hidden">
+              CHE DO KHACH - NHAN DE DANG KY LUU TIEN
+            </button>
 
-        <div id="lobby-stage" class="lobby-stage" aria-label="Xem truoc nhan vat 3D">
-          <span id="lobby-stage-label" class="lobby-stage-label">KEO DE XOAY 3D</span>
+            <div id="lobby-stage" class="lobby-stage" aria-label="Xem truoc nhan vat 3D">
+              <span id="lobby-stage-label" class="lobby-stage-label">KEO DE XOAY 3D</span>
+            </div>
+          </div>
+
+          <div class="lobby-sheet">
+            <div id="lobby-sheet-content" class="lobby-sheet-content"></div>
+          </div>
         </div>
-
-        <div class="lobby-sheet">
-          <div id="lobby-sheet-content" class="lobby-sheet-content"></div>
-        </div>
-
-        <nav class="lobby-nav" aria-label="Dieu huong sanh">
-          <button type="button" class="lobby-nav-btn is-active" data-lobby-tab="match">THI DAU</button>
-          <button type="button" class="lobby-nav-btn" data-lobby-tab="practice">TAP LUYEN</button>
-          <button type="button" class="lobby-nav-btn" data-lobby-tab="rackets">VOT</button>
-          <button type="button" class="lobby-nav-btn" data-lobby-tab="upgrades">NANG CAP</button>
-          <button type="button" class="lobby-nav-btn" data-lobby-tab="gear">TRANG BI</button>
-        </nav>
       </section>
 
       <div id="auth-modal" class="auth-modal"></div>
       <div id="lobby-toast" class="lobby-toast" data-tone="good"></div>
+
+      <div id="orientation-overlay" class="orientation-overlay">
+        <div class="orientation-card">
+          <div class="phone-rotate-graphic" aria-hidden="true">
+            <div class="phone-frame"></div>
+          </div>
+          <h2 class="orientation-title">XOAY NGANG DIEN THOAI</h2>
+          <p class="orientation-desc">
+            Giao dien san dau va cum nut dieu khien duoc toi uu cho man hinh ngang.
+          </p>
+          <div class="orientation-actions">
+            <button id="btn-lock-landscape" type="button" class="lobby-btn lobby-btn--primary">
+              TOAN MAN HINH NGANG
+            </button>
+            <button id="btn-dismiss-orient" type="button" class="lobby-btn lobby-btn--ghost">
+              BO QUA
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

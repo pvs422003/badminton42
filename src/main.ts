@@ -65,6 +65,9 @@ const matchRewardBox = mustGetEl<HTMLDivElement>('match-reward-box');
 const btnResume = mustGetEl<HTMLButtonElement>('btn-resume');
 const btnRematch = mustGetEl<HTMLButtonElement>('btn-rematch');
 const btnBackLobby = mustGetEl<HTMLButtonElement>('btn-back-lobby');
+const orientationOverlay = mustGetEl<HTMLDivElement>('orientation-overlay');
+const btnLockLandscape = mustGetEl<HTMLButtonElement>('btn-lock-landscape');
+const btnDismissOrient = mustGetEl<HTMLButtonElement>('btn-dismiss-orient');
 
 const auth = new LocalAuthService();
 let lastSettledResult: MatchResultSummary | null = null;
@@ -290,6 +293,27 @@ btnMute.addEventListener('click', () => {
 });
 btnResume.addEventListener('click', () => engine.togglePause());
 btnBackLobby.addEventListener('click', () => returnToLobby());
+
+btnDismissOrient.addEventListener('click', () => {
+  orientationOverlay.classList.add('is-dismissed');
+});
+
+btnLockLandscape.addEventListener('click', async () => {
+  try {
+    if (!document.fullscreenElement) {
+      await document.documentElement.requestFullscreen();
+    }
+    const orient = screen.orientation as ScreenOrientation & {
+      lock?: (mode: string) => Promise<void>;
+    };
+    if (orient && typeof orient.lock === 'function') {
+      await orient.lock('landscape');
+    }
+  } catch {
+    // Fallback if browser blocks programmatic orientation lock
+  }
+  orientationOverlay.classList.add('is-dismissed');
+});
 btnRematch.addEventListener('click', () => {
   const prev = engine.getActiveMatchConfig();
   if (prev.mode === 'match' && prev.tierId) {
