@@ -28,19 +28,29 @@ export interface InputControllerOptions {
   joystickBase: HTMLElement;
   joystickKnob: HTMLElement;
   buttons: Record<ShotButtonType, HTMLElement>;
+  jumpButton: HTMLElement;
   onFirstInteraction?: () => void;
 }
 
 const JOYSTICK_MAX_RADIUS = 54;
 const JOYSTICK_DEADZONE = 0.1;
 const SHOT_DRAG_RADIUS = 68;
-const CHARGE_FULL_SEC = 0.65;
+const BASE_CHARGE_FULL_SEC = 0.65;
+
+function isTypingElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+}
 
 export class InputController {
   private readonly joystickZone: HTMLElement;
   private readonly joystickBase: HTMLElement;
   private readonly joystickKnob: HTMLElement;
   private readonly buttons: Record<ShotButtonType, HTMLElement>;
+  private readonly jumpButton: HTMLElement;
   private readonly onFirstInteraction?: () => void;
 
   private joystickPointerId: number | null = null;
@@ -55,13 +65,20 @@ export class InputController {
   private activeCharge: ActiveChargeState | null = null;
   private pendingRelease: ReleasedShotCommand | null = null;
 
+  private jumpPointerId: number | null = null;
+  private pendingJump = false;
+
   private keysDown = new Set<string>();
   private keyShotActive: ShotButtonType | null = null;
   private interacted = false;
+  private enabled = false;
+  private chargeSpeedMult = 1.0;
 
   private readonly boundJoyDown: (e: PointerEvent) => void;
   private readonly boundJoyMove: (e: PointerEvent) => void;
   private readonly boundJoyUp: (e: PointerEvent) => void;
+  private readonly boundJumpDown: (e: PointerEvent) => void;
+  private readonly boundJumpUp: (e: PointerEvent) => void;
   private readonly boundKeyDown: (e: KeyboardEvent) => void;
   private readonly boundKeyUp: (e: KeyboardEvent) => void;
   private readonly boundWindowBlur: () => void;
@@ -77,11 +94,14 @@ export class InputController {
     this.joystickBase = options.joystickBase;
     this.joystickKnob = options.joystickKnob;
     this.buttons = options.buttons;
+    this.jumpButton = options.jumpButton;
     this.onFirstInteraction = options.onFirstInteraction;
 
     this.boundJoyDown = (e) => this.handleJoyDown(e);
     this.boundJoyMove = (e) => this.handleJoyMove(e);
     this.boundJoyUp = (e) => this.handleJoyUp(e);
+    this.boundJumpDown = (e) => this.handleJumpDown(e);
+    this.boundJumpUp = (e) => this.handleJumpUp(e);
     this.boundKeyDown = (e) => this.handleKeyDown(e);
     this.boundKeyUp = (e) => this.handleKeyUp(e);
     this.boundWindowBlur = () => this.reset();
@@ -91,6 +111,11 @@ export class InputController {
     this.joystickZone.addEventListener('pointerup', this.boundJoyUp);
     this.joystickZone.addEventListener('pointercancel', this.boundJoyUp);
     this.joystickZone.addEventListener('lostpointercapture', this.boundJoyUp);
+
+    this.jumpButton.addEventListener('pointerdown', this.boundJumpDown);
+    this.jumpButton.addEventListener('pointerup', this.boundJumpUp);
+    this.jumpButton.addEventListener('pointercancel', this.boundJumpUp);
+    this.jumpButton.addEventListener('lostpointercapture', this.boundJumpUp);
 
     const shotTypes: ShotButtonType[] = ['clear', 'drop', 'smash'];
     for (const type of shotTypes) {
@@ -113,6 +138,17 @@ export class InputController {
     window.addEventListener('blur', this.boundWindowBlur);
   }
 
+  public setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+    if (!enabled) {
+      this.reset();
+    }
+  }
+
+  public setChargeSpeedMultiplier(mult: number): void {
+    this.chargeSpeedMult = Math.max(0.75, Math.min(1.6, mult));
+  }
+
   private notifyFirstInteraction(): void {
     if (!this.interacted) {
       this.interacted = true;
@@ -121,7 +157,7 @@ export class InputController {
   }
 
   private handleJoyDown(e: PointerEvent): void {
-    if (this.joystickPointerId !== null) {
+    if (!this.enabled || this.joystickPointerId !== null) {
       return;
     }
     this.notifyFirstInteraction();
@@ -187,8 +223,34 @@ export class InputController {
     this.joyMoveZ = Math.sin(angle) * scaled;
   }
 
+  private handleJumpDown(e: PointerEvent): void {
+    if (!this.enabled || this.jumpPointerId !== null) {
+      return;
+    }
+    this.notifyFirstInteraction();
+    e.preventDefault();
+    e.stopPropagation();
+
+    this.jumpPointerId = e.pointerId;
+    this.pendingJump = true;
+    this.jumpButton.classList.add('is-charging');
+    try {
+      this.jumpButton.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture failure on synthetic events
+    }
+  }
+
+  private handleJumpUp(e: PointerEvent): void {
+    if (e.pointerId !== this.jumpPointerId) {
+      return;
+    }
+    this.jumpPointerId = null;
+    this.jumpButton.classList.remove('is-charging');
+  }
+
   private handleShotDown(type: ShotButtonType, el: HTMLElement, e: PointerEvent): void {
-    if (this.shotPointerId !== null) {
+    if (!this.enabled || this.shotPointerId !== null) {
       return;
     }
     this.notifyFirstInteraction();
@@ -243,8 +305,21 @@ export class InputController {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
+    if (!this.enabled || isTypingElement(e.target)) {
+      return;
+    }
     const code = e.code;
     this.notifyFirstInteraction();
+
+    if (code === 'Space') {
+      e.preventDefault();
+      if (!e.repeat) {
+        this.pendingJump = true;
+      }
+      this.keysDown.add(code);
+      return;
+    }
+
     this.keysDown.add(code);
 
     const shotKeyMap: Record<string, ShotButtonType> = {
@@ -293,7 +368,8 @@ export class InputController {
 
   public update(dt: number): void {
     if (this.activeCharge) {
-      this.activeCharge.powerRatio = Math.min(1, this.activeCharge.powerRatio + dt / CHARGE_FULL_SEC);
+      const chargeTime = BASE_CHARGE_FULL_SEC / this.chargeSpeedMult;
+      this.activeCharge.powerRatio = Math.min(1, this.activeCharge.powerRatio + dt / chargeTime);
 
       if (this.keyShotActive !== null) {
         let ax = 0;
@@ -346,6 +422,12 @@ export class InputController {
     return cmd;
   }
 
+  public consumePendingJump(): boolean {
+    const triggered = this.pendingJump;
+    this.pendingJump = false;
+    return triggered;
+  }
+
   public setChargeProgressUI(shotType: ShotButtonType | null, ratio: number, locked = false): void {
     const types: ShotButtonType[] = ['clear', 'drop', 'smash'];
     for (const t of types) {
@@ -358,17 +440,27 @@ export class InputController {
     }
   }
 
+  public setJumpButtonUI(locked: boolean, airborne: boolean, cooldownRatio: number): void {
+    this.jumpButton.classList.toggle('is-locked', locked);
+    this.jumpButton.classList.toggle('is-airborne', airborne);
+    const pct = airborne ? 100 : Math.round(Math.max(0, Math.min(1, 1 - cooldownRatio)) * 100);
+    this.jumpButton.style.setProperty('--charge-pct', locked ? '0%' : `${pct}%`);
+  }
+
   public reset(): void {
     this.joystickPointerId = null;
     this.shotPointerId = null;
+    this.jumpPointerId = null;
     this.joyMoveX = 0;
     this.joyMoveZ = 0;
     this.activeCharge = null;
     this.pendingRelease = null;
+    this.pendingJump = false;
     this.keyShotActive = null;
     this.keysDown.clear();
     this.joystickKnob.style.transform = 'translate3d(0px, 0px, 0px)';
     this.joystickBase.classList.remove('is-active');
+    this.jumpButton.classList.remove('is-charging', 'is-airborne');
     this.setChargeProgressUI(null, 0, false);
   }
 
@@ -378,6 +470,11 @@ export class InputController {
     this.joystickZone.removeEventListener('pointerup', this.boundJoyUp);
     this.joystickZone.removeEventListener('pointercancel', this.boundJoyUp);
     this.joystickZone.removeEventListener('lostpointercapture', this.boundJoyUp);
+
+    this.jumpButton.removeEventListener('pointerdown', this.boundJumpDown);
+    this.jumpButton.removeEventListener('pointerup', this.boundJumpUp);
+    this.jumpButton.removeEventListener('pointercancel', this.boundJumpUp);
+    this.jumpButton.removeEventListener('lostpointercapture', this.boundJumpUp);
 
     for (const h of this.buttonHandlers) {
       h.el.removeEventListener('pointerdown', h.down);

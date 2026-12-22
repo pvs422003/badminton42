@@ -156,7 +156,7 @@ export function stepShuttle(
 
     state.dirX += state.dirVx * dt;
     state.dirY += state.dirVy * dt;
-    state.dirVz += state.dirVz * dt;
+    state.dirZ += state.dirVz * dt;
 
     const dLen = Math.hypot(state.dirX, state.dirY, state.dirZ);
     if (dLen > 0.0001) {

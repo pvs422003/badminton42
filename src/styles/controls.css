@@ -1,171 +1,188 @@
 #controls-layer {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 36dvh;
-    max-height: 280px;
-    min-height: 205px;
-    z-index: 20;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    align-items: end;
-    padding: 0 14px calc(env(safe-area-inset-bottom, 0px) + 14px);
-    pointer-events: none;
-  }
-  
-  .joystick-zone {
-    position: relative;
-    width: 100%;
-    height: 100%;
-    pointer-events: auto;
-    touch-action: none;
-  }
-  
-  .joystick-base {
-    position: absolute;
-    left: 74px;
-    top: calc(100% - 76px);
-    width: 118px;
-    height: 118px;
-    margin-left: -59px;
-    margin-top: -59px;
-    border-radius: 50%;
-    background: rgba(15, 23, 42, 0.42);
-    border: 2px solid rgba(148, 163, 184, 0.36);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: border-color 120ms ease;
-  }
-  
-  .joystick-base.is-active {
-    border-color: rgba(56, 189, 248, 0.85);
-  }
-  
-  .joystick-knob {
-    width: 48px;
-    height: 48px;
-    border-radius: 50%;
-    background: radial-gradient(circle at 35% 30%, #e0f2fe, #38bdf8 65%, #0284c7);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);
-    will-change: transform;
-  }
-  
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 36dvh;
+  max-height: 280px;
+  min-height: 205px;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: end;
+  padding: 0 14px calc(env(safe-area-inset-bottom, 0px) + 14px);
+  pointer-events: none;
+}
+
+.joystick-zone {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.joystick-base {
+  position: absolute;
+  left: 74px;
+  top: calc(100% - 76px);
+  width: 118px;
+  height: 118px;
+  margin-left: -59px;
+  margin-top: -59px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.42);
+  border: 2px solid rgba(148, 163, 184, 0.36);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 120ms ease;
+}
+
+.joystick-base.is-active {
+  border-color: rgba(56, 189, 248, 0.85);
+}
+
+.joystick-knob {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #e0f2fe, #38bdf8 65%, #0284c7);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);
+  will-change: transform;
+}
+
+.shot-buttons {
+  position: relative;
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, 74px);
+  grid-template-rows: repeat(2, 74px);
+  justify-content: end;
+  align-content: end;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.shot-btn {
+  position: relative;
+  width: 74px;
+  height: 74px;
+  border-radius: 50%;
+  border: 2px solid rgba(248, 250, 252, 0.3);
+  background: rgba(15, 23, 42, 0.74);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 90ms ease, box-shadow 120ms ease, border-color 120ms ease;
+  --charge-pct: 0%;
+}
+
+.shot-btn--jump {
+  grid-column: 1;
+  grid-row: 1;
+  border-color: rgba(167, 139, 250, 0.72);
+}
+
+.shot-btn--smash {
+  grid-column: 2;
+  grid-row: 1;
+  border-color: rgba(250, 204, 21, 0.68);
+}
+
+.shot-btn--drop {
+  grid-column: 1;
+  grid-row: 2;
+  border-color: rgba(74, 222, 128, 0.62);
+}
+
+.shot-btn--clear {
+  grid-column: 2;
+  grid-row: 2;
+  border-color: rgba(56, 189, 248, 0.65);
+}
+
+.btn-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--charge-pct);
+  background: rgba(56, 189, 248, 0.42);
+  transition: height 40ms linear;
+  z-index: 0;
+}
+
+.shot-btn--jump .btn-fill {
+  background: rgba(167, 139, 250, 0.32);
+}
+
+.shot-btn--drop .btn-fill {
+  background: rgba(74, 222, 128, 0.38);
+}
+
+.shot-btn--smash .btn-fill {
+  background: rgba(250, 204, 21, 0.46);
+}
+
+.btn-label,
+.btn-sub {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.btn-label {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+}
+
+.btn-sub {
+  margin-top: 2px;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.shot-btn.is-charging {
+  transform: scale(1.07);
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.45);
+}
+
+.shot-btn--smash.is-charging {
+  box-shadow: 0 0 20px rgba(250, 204, 21, 0.55);
+}
+
+.shot-btn--jump.is-airborne {
+  border-color: #facc15;
+  background: rgba(109, 40, 217, 0.75);
+  box-shadow: 0 0 18px rgba(167, 139, 250, 0.65);
+  transform: scale(1.05);
+}
+
+.shot-btn.is-locked {
+  border-color: var(--accent-red);
+  background: rgba(127, 29, 29, 0.72);
+}
+
+@media (max-width: 360px) {
   .shot-buttons {
-    position: relative;
-    height: 100%;
-    display: grid;
-    grid-template-columns: repeat(2, 74px);
-    grid-template-rows: repeat(2, 74px);
-    justify-content: end;
-    align-content: end;
-    gap: 10px;
-    pointer-events: none;
+    grid-template-columns: repeat(2, 66px);
+    grid-template-rows: repeat(2, 66px);
+    gap: 8px;
   }
-  
+
   .shot-btn {
-    position: relative;
-    width: 74px;
-    height: 74px;
-    border-radius: 50%;
-    border: 2px solid rgba(248, 250, 252, 0.3);
-    background: rgba(15, 23, 42, 0.72);
-    color: var(--text-primary);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-    pointer-events: auto;
-    touch-action: none;
-    cursor: pointer;
-    padding: 0;
-    --charge-pct: 0%;
+    width: 66px;
+    height: 66px;
   }
-  
-  .shot-btn--smash {
-    grid-column: 2;
-    grid-row: 1;
-    border-color: rgba(250, 204, 21, 0.65);
-  }
-  
-  .shot-btn--drop {
-    grid-column: 1;
-    grid-row: 2;
-    border-color: rgba(74, 222, 128, 0.6);
-  }
-  
-  .shot-btn--clear {
-    grid-column: 2;
-    grid-row: 2;
-    border-color: rgba(56, 189, 248, 0.65);
-  }
-  
-  .btn-fill {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: var(--charge-pct);
-    background: rgba(56, 189, 248, 0.42);
-    transition: height 40ms linear;
-    z-index: 0;
-  }
-  
-  .shot-btn--drop .btn-fill {
-    background: rgba(74, 222, 128, 0.38);
-  }
-  
-  .shot-btn--smash .btn-fill {
-    background: rgba(250, 204, 21, 0.46);
-  }
-  
-  .btn-label,
-  .btn-sub {
-    position: relative;
-    z-index: 1;
-    pointer-events: none;
-  }
-  
-  .btn-label {
-    font-size: 11px;
-    font-weight: 900;
-    letter-spacing: 0.05em;
-  }
-  
-  .btn-sub {
-    margin-top: 2px;
-    font-size: 8px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    color: var(--text-muted);
-  }
-  
-  .shot-btn.is-charging {
-    transform: scale(1.07);
-    box-shadow: 0 0 18px rgba(56, 189, 248, 0.45);
-  }
-  
-  .shot-btn--smash.is-charging {
-    box-shadow: 0 0 20px rgba(250, 204, 21, 0.55);
-  }
-  
-  .shot-btn.is-locked {
-    border-color: var(--accent-red);
-    background: rgba(127, 29, 29, 0.72);
-  }
-  
-  @media (max-width: 360px) {
-    .shot-buttons {
-      grid-template-columns: repeat(2, 66px);
-      grid-template-rows: repeat(2, 66px);
-      gap: 8px;
-    }
-  
-    .shot-btn {
-      width: 66px;
-      height: 66px;
-    }
-  }
-  
+}

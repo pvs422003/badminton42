@@ -14,7 +14,7 @@
     <div id="app">
       <div id="viewport-canvas" aria-label="San cau long 3D"></div>
 
-      <div id="hud-layer">
+      <div id="hud-layer" class="is-hidden">
         <header class="hud-topbar">
           <div class="hud-card hud-card--ai">
             <div class="hud-card-row">
@@ -32,6 +32,7 @@
 
           <div class="hud-center">
             <span id="serve-indicator" class="serve-pill">GIAO: BAN</span>
+            <span id="match-meta-pill" class="match-meta-pill">GIAO HUU</span>
             <div class="hud-actions">
               <button id="btn-mute" type="button" class="hud-mini-btn">AM: BAT</button>
               <button id="btn-pause" type="button" class="hud-mini-btn">DUNG</button>
@@ -40,7 +41,7 @@
 
           <div class="hud-card hud-card--player">
             <div class="hud-card-row">
-              <span class="hud-name">BAN</span>
+              <span id="hud-player-name" class="hud-name">BAN</span>
               <span id="player-score" class="hud-score">0</span>
             </div>
             <div class="stamina-track">
@@ -63,7 +64,7 @@
         </div>
       </div>
 
-      <div id="controls-layer">
+      <div id="controls-layer" class="is-hidden">
         <div id="joystick-zone" class="joystick-zone" aria-label="Dieu khien di chuyen">
           <div id="joystick-base" class="joystick-base">
             <div id="joystick-knob" class="joystick-knob"></div>
@@ -71,10 +72,16 @@
         </div>
 
         <div id="shot-buttons" class="shot-buttons">
-          <button id="btn-clear" type="button" class="shot-btn shot-btn--clear">
+          <button id="btn-jump" type="button" class="shot-btn shot-btn--jump">
             <span class="btn-fill"></span>
-            <span class="btn-label">PHONG</span>
-            <span class="btn-sub">GIU + KEO</span>
+            <span class="btn-label">NHAY</span>
+            <span class="btn-sub">SPACE</span>
+          </button>
+
+          <button id="btn-smash" type="button" class="shot-btn shot-btn--smash">
+            <span class="btn-fill"></span>
+            <span class="btn-label">SMASH</span>
+            <span class="btn-sub">DAP CAU</span>
           </button>
 
           <button id="btn-drop" type="button" class="shot-btn shot-btn--drop">
@@ -83,41 +90,77 @@
             <span class="btn-sub">SAT LUOI</span>
           </button>
 
-          <button id="btn-smash" type="button" class="shot-btn shot-btn--smash">
+          <button id="btn-clear" type="button" class="shot-btn shot-btn--clear">
             <span class="btn-fill"></span>
-            <span class="btn-label">SMASH</span>
-            <span class="btn-sub">DAP CAU</span>
+            <span class="btn-label">PHONG</span>
+            <span class="btn-sub">GIU + KEO</span>
           </button>
         </div>
       </div>
 
-      <div id="menu-overlay" class="menu-overlay is-visible">
+      <div id="match-overlay" class="menu-overlay">
         <div class="menu-panel">
-          <h1 id="menu-title" class="menu-title">PRO BADMINTON 3D</h1>
-          <p id="menu-subtitle" class="menu-subtitle">CHUAN BWF - CAM UNG DA DIEM</p>
-
-          <div class="menu-section-label">DO KHO AI</div>
-          <div class="diff-group">
-            <button type="button" class="diff-btn" data-diff="easy">DE</button>
-            <button type="button" class="diff-btn is-selected" data-diff="medium">VUA</button>
-            <button type="button" class="diff-btn" data-diff="hard">KHO</button>
-          </div>
+          <h1 id="match-overlay-title" class="menu-title">TAM DUNG</h1>
+          <p id="match-overlay-subtitle" class="menu-subtitle"></p>
+          <div id="match-reward-box" class="match-reward-box is-hidden"></div>
 
           <div class="menu-cta-group">
             <button id="btn-resume" type="button" class="menu-cta menu-cta--secondary is-hidden">
               TIEP TUC TRAN
             </button>
-            <button id="btn-start-match" type="button" class="menu-cta menu-cta--primary">
-              DAU DON 21 DIEM
+            <button id="btn-rematch" type="button" class="menu-cta menu-cta--primary is-hidden">
+              DAU LAI
             </button>
-            <button id="btn-start-practice" type="button" class="menu-cta menu-cta--ghost">
-              TAP LUYEN TU DO
+            <button id="btn-back-lobby" type="button" class="menu-cta menu-cta--ghost">
+              VE SANH CHINH
             </button>
           </div>
 
-          <p class="menu-hint">PC: WASD di chuyen, J Phong, K Bo nho, L Smash, Phim mui ten lai tam.</p>
+          <p class="menu-hint">
+            PC: WASD di chuyen, Space bat nhay, J Phong, K Bo nho, L Smash, Mui ten lai tam.
+          </p>
         </div>
       </div>
+
+      <section id="lobby-layer" class="lobby-layer" data-tab="match">
+        <header class="lobby-topbar">
+          <button id="lobby-profile-trigger" type="button" class="lobby-user-box">
+            <span id="lobby-player-name" class="lobby-user-name">KHACH</span>
+            <span id="lobby-player-record" class="lobby-user-record">0T - 0B | CHUOI 0</span>
+          </button>
+
+          <div class="lobby-top-actions">
+            <div class="lobby-coin-pill">
+              <span id="lobby-coins-val">2,500 XU</span>
+            </div>
+            <button id="lobby-btn-account" type="button" class="lobby-mini-btn">DANG NHAP</button>
+            <button id="lobby-btn-mute" type="button" class="lobby-mini-btn">AM: BAT</button>
+          </div>
+        </header>
+
+        <button id="lobby-guest-strip" type="button" class="lobby-guest-strip is-hidden">
+          DANG CHOI KHACH - NHAN DE DANG KY LUU TIEN &amp; TRANG BI
+        </button>
+
+        <div id="lobby-stage" class="lobby-stage" aria-label="Xem truoc nhan vat 3D">
+          <span id="lobby-stage-label" class="lobby-stage-label">KEO DE XOAY 3D</span>
+        </div>
+
+        <div class="lobby-sheet">
+          <div id="lobby-sheet-content" class="lobby-sheet-content"></div>
+        </div>
+
+        <nav class="lobby-nav" aria-label="Dieu huong sanh">
+          <button type="button" class="lobby-nav-btn is-active" data-lobby-tab="match">THI DAU</button>
+          <button type="button" class="lobby-nav-btn" data-lobby-tab="practice">TAP LUYEN</button>
+          <button type="button" class="lobby-nav-btn" data-lobby-tab="rackets">VOT</button>
+          <button type="button" class="lobby-nav-btn" data-lobby-tab="upgrades">NANG CAP</button>
+          <button type="button" class="lobby-nav-btn" data-lobby-tab="gear">TRANG BI</button>
+        </nav>
+      </section>
+
+      <div id="auth-modal" class="auth-modal"></div>
+      <div id="lobby-toast" class="lobby-toast" data-tone="good"></div>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

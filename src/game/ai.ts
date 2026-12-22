@@ -55,8 +55,25 @@ import {
       aiStamina: number,
       playerX: number,
       playerZ: number,
-      isPracticeMode: boolean
+      isPracticeMode: boolean,
+      returnEnabled = true
     ): AIDecision {
+      if (!returnEnabled) {
+        const dxHome = 0 - aiX;
+        const dzHome = PLAYER_PARAMS.HOME_Z_AI - aiZ;
+        const distHome = Math.hypot(dxHome, dzHome);
+        return {
+          moveX: distHome > 0.18 ? (dxHome / distHome) * 0.6 : 0,
+          moveZ: distHome > 0.18 ? (dzHome / distHome) * 0.6 : 0,
+          shouldHit: false,
+          shotType: 'clear',
+          targetX: 0,
+          targetZ: 4.2,
+          powerRatio: 0.7,
+          wantsJumpSmash: false,
+        };
+      }
+
       const preset = AI_PRESETS[this.difficulty];
       const headingToAi = shuttle.active && shuttle.lastHitter === 'player';
   

@@ -62,7 +62,9 @@ export function computeStaminaReachFactor(stamina: number): number {
 export function computeDispersionRadius(
   stamina: number,
   shotType: ShotType,
-  reachStretchRatio: number
+  reachStretchRatio: number,
+  dispersionMult = 1.0,
+  maxStamina: number = STAMINA.MAX
 ): number {
   const base =
     shotType === 'serve'
@@ -73,13 +75,14 @@ export function computeDispersionRadius(
           ? 0.2
           : 0.16;
 
+  const lowThreshold = STAMINA.LOW_THRESHOLD * (maxStamina / STAMINA.MAX);
   const staminaPenalty =
-    stamina < STAMINA.LOW_THRESHOLD
-      ? (1 - Math.max(0, stamina) / STAMINA.LOW_THRESHOLD) * 0.34
+    stamina < lowThreshold
+      ? (1 - Math.max(0, stamina) / Math.max(1, lowThreshold)) * 0.34
       : 0;
 
   const stretchPenalty = Math.max(0, reachStretchRatio - 0.55) * 0.32;
-  return base + staminaPenalty + stretchPenalty;
+  return Math.max(0.05, (base + staminaPenalty + stretchPenalty) * dispersionMult);
 }
 
 export function applyDispersionToTarget(
@@ -193,8 +196,6 @@ function solveMinimumClearingPitch(
   let lo = minPitch;
   let hi = maxPitch;
   let bestPitch = maxPitch;
-  let bestSpeed = highCheck.speed;
-  let bestEval = highCheck.evalRes;
 
   for (let i = 0; i < 10; i++) {
     const mid = 0.5 * (lo + hi);
@@ -202,8 +203,6 @@ function solveMinimumClearingPitch(
     const netH = getNetHeight(sol.evalRes.xAtNet);
     if (sol.evalRes.crossedNet && sol.evalRes.yAtNet >= netH + requiredClearance) {
       bestPitch = mid;
-      bestSpeed = sol.speed;
-      bestEval = sol.evalRes;
       hi = mid;
     } else {
       lo = mid;
@@ -340,8 +339,8 @@ export function solveShotVelocity(input: ShotSolveInput): ShotSolveResult {
     return finalizeShot(input, solved.speed, solved.pitch, dirX, dirZ, false, 0, 0);
   }
 
-  const maxSteepPitch = -0.34;
-  const maxSmashPitch = originY >= 1.9 ? 0.04 : 0.14;
+  const maxSteepPitch = originY >= 2.55 ? -0.46 : originY >= 2.25 ? -0.38 : -0.34;
+  const maxSmashPitch = originY >= 2.45 ? 0.01 : originY >= 1.9 ? 0.04 : 0.14;
   const smashAttempt = solveMinimumClearingPitch(
     originX,
     originY,

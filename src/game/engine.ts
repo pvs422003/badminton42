@@ -1,4 +1,14 @@
 import * as THREE from 'three';
+import { DEFAULT_EQUIPPED_GEAR } from '../data/gear';
+import { RACKET_CATALOG } from '../data/rackets';
+import {
+  EffectivePlayerStats,
+  EquippedGear,
+  MatchResultSummary,
+  MatchStartConfig,
+  RacketSpec,
+} from '../data/types';
+import { DEFAULT_UPGRADES, computeEffectiveStats } from '../data/upgrades';
 import { BadmintonAI } from './ai';
 import { SoundEngine } from './audio';
 import {
@@ -39,18 +49,27 @@ import {
   stepShuttle,
 } from './physics';
 
-export type MatchPhase = 'menu' | 'serve_ready' | 'rally' | 'point_over' | 'match_over';
+export type MatchPhase = 'lobby' | 'serve_ready' | 'rally' | 'point_over' | 'match_over';
+export type ShowcaseFocus = 'lobby' | 'racket' | 'gear';
 
 export interface HudState {
   playerScore: number;
   aiScore: number;
+  pointsToWin: number;
   playerStamina: number;
+  playerMaxStamina: number;
   aiStamina: number;
+  aiMaxStamina: number;
   server: Side;
   mode: GameMode;
   difficulty: AIDifficulty;
   phase: MatchPhase;
+  tierName: string;
+  entryFee: number;
+  rewardCoins: number;
   smashLocked: boolean;
+  jumpLocked: boolean;
+  isAirborne: boolean;
   speedKmh: number;
   speedVisible: boolean;
   feedbackText: string;
@@ -69,11 +88,15 @@ interface AthleteRuntime {
   vx: number;
   vz: number;
   stamina: number;
+  maxStamina: number;
   animState: AthleteAnimState;
   animTime: number;
   swingLockTimer: number;
   jumpHeight: number;
-  jumpTimer: number;
+  jumpVy: number;
+  isAirborne: boolean;
+  jumpLandCooldown: number;
+  jumpLandAnimTimer: number;
   forehand: boolean;
   contactTarget: THREE.Vector3 | null;
   adapter: CharacterVisualAdapter;
@@ -95,12 +118,30 @@ export class BadmintonEngine {
   private readonly ai: BadmintonAI;
   private readonly input: InputController;
   private readonly onHudUpdate: (state: HudState) => void;
+  private readonly onMatchComplete?: (summary: Omit<MatchResultSummary, 'netCoins'>) => void;
 
   private readonly player: AthleteRuntime;
   private readonly opponent: AthleteRuntime;
   private readonly shuttle: ShuttleState;
 
-  private phase: MatchPhase = 'menu';
+  private playerStats: EffectivePlayerStats;
+  private activeMatchConfig: MatchStartConfig = {
+    mode: 'match',
+    difficulty: 'medium',
+    pointsToWin: MATCH_RULES.POINTS_TO_WIN,
+    aiSpeedBoost: 1.0,
+    entryFee: 0,
+    rewardCoins: 0,
+    practiceAiReturn: true,
+    practiceFastStamina: false,
+  };
+
+  private phase: MatchPhase = 'lobby';
+  private showcaseFocus: ShowcaseFocus = 'lobby';
+  private showcaseYaw = 0.25;
+  private showcaseAutoSpin = true;
+  private lobbyRenderAccum = 0;
+
   private mode: GameMode = 'match';
   private server: Side = 'player';
   private playerScore = 0;
@@ -151,17 +192,24 @@ export class BadmintonEngine {
   constructor(
     container: HTMLElement,
     input: InputController,
-    onHudUpdate: (state: HudState) => void
+    onHudUpdate: (state: HudState) => void,
+    onMatchComplete?: (summary: Omit<MatchResultSummary, 'netCoins'>) => void
   ) {
     this.container = container;
     this.input = input;
     this.onHudUpdate = onHudUpdate;
+    this.onMatchComplete = onMatchComplete;
+
+    this.playerStats = computeEffectiveStats({
+      upgrades: DEFAULT_UPGRADES,
+      equippedRacketId: RACKET_CATALOG[0].id,
+    });
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0c1522);
-    this.scene.fog = new THREE.Fog(0x0c1522, 18, 34);
+    this.scene.fog = new THREE.Fog(0x0c1522, 18, 36);
 
-    this.camera = new THREE.PerspectiveCamera(44, 9 / 16, 0.2, 60);
+    this.camera = new THREE.PerspectiveCamera(44, 9 / 16, 0.2, 65);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -172,7 +220,7 @@ export class BadmintonEngine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.08;
 
     this.container.appendChild(this.renderer.domElement);
 
@@ -185,7 +233,7 @@ export class BadmintonEngine {
     this.audio = new SoundEngine();
     this.ai = new BadmintonAI();
 
-    this.player = this.createAthlete('player', 0.85, PLAYER_PARAMS.HOME_Z_PLAYER);
+    this.player = this.createAthlete('player', 0, 2.2);
     this.opponent = this.createAthlete('ai', -0.85, PLAYER_PARAMS.HOME_Z_AI);
     this.scene.add(this.player.adapter.root);
     this.scene.add(this.opponent.adapter.root);
@@ -208,9 +256,9 @@ export class BadmintonEngine {
     this.renderer.domElement.addEventListener('webglcontextlost', this.boundContextLost, false);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.boundContextRestored, false);
 
+    this.applyPlayerLoadout(RACKET_CATALOG[0], DEFAULT_EQUIPPED_GEAR, this.playerStats);
     this.handleResize();
-    this.setupServePositions();
-    this.emitHud();
+    this.enterLobby('lobby');
     this.lastTimeMs = performance.now();
     this.rafId = requestAnimationFrame((t) => this.loop(t));
   }
@@ -223,11 +271,15 @@ export class BadmintonEngine {
       vx: 0,
       vz: 0,
       stamina: STAMINA.MAX,
+      maxStamina: STAMINA.MAX,
       animState: 'idle',
       animTime: 0,
       swingLockTimer: 0,
       jumpHeight: 0,
-      jumpTimer: 0,
+      jumpVy: 0,
+      isAirborne: false,
+      jumpLandCooldown: 0,
+      jumpLandAnimTimer: 0,
       forehand: true,
       contactTarget: null,
       adapter: new ProceduralBadmintonAthlete(side),
@@ -238,47 +290,66 @@ export class BadmintonEngine {
     this.audio.unlock();
   }
 
-  public startGame(mode: GameMode, difficulty: AIDifficulty): void {
-    this.audio.unlock();
-    this.mode = mode;
-    this.ai.setDifficulty(difficulty);
-    this.playerScore = 0;
-    this.aiScore = 0;
-    this.server = 'player';
-    this.player.stamina = STAMINA.MAX;
-    this.opponent.stamina = STAMINA.MAX;
-    this.paused = false;
-    this.bannerTitle = '';
-    this.bannerSubtitle = '';
-    this.input.reset();
-    this.setupServePositions();
-    this.emitHud();
+  public isMuted(): boolean {
+    return this.audio.isMuted();
   }
 
-  public setDifficulty(diff: AIDifficulty): void {
-    this.ai.setDifficulty(diff);
-    this.emitHud();
-  }
-
-  public togglePause(): void {
-    if (this.phase === 'menu' || this.phase === 'match_over') {
-      return;
-    }
-    this.paused = !this.paused;
-    this.input.reset();
-    this.emitHud();
-  }
-
-  public toggleMute(): void {
+  public toggleMute(): boolean {
     this.audio.unlock();
     this.audio.setMuted(!this.audio.isMuted());
     this.emitHud();
+    return this.audio.isMuted();
   }
 
-  public returnToMenu(): void {
-    this.phase = 'menu';
+  public applyPlayerLoadout(
+    racket: RacketSpec,
+    gear: EquippedGear,
+    stats: EffectivePlayerStats
+  ): void {
+    this.playerStats = { ...stats };
+    this.player.maxStamina = stats.maxStamina;
+    this.player.stamina = Math.min(this.player.stamina, stats.maxStamina);
+    this.input.setChargeSpeedMultiplier(stats.chargeSpeedMult);
+    this.player.adapter.applyEquipment(racket, gear);
+  }
+
+  public previewPlayerEquipment(racket: RacketSpec, gear: EquippedGear): void {
+    this.player.adapter.applyEquipment(racket, gear);
+  }
+
+  public setShowcaseFocus(focus: ShowcaseFocus): void {
+    this.showcaseFocus = focus;
+    if (focus === 'racket') {
+      this.showcaseAutoSpin = false;
+      this.showcaseYaw = 0.55;
+    } else if (focus === 'gear') {
+      this.showcaseAutoSpin = false;
+      this.showcaseYaw = 0.25;
+    } else {
+      this.showcaseAutoSpin = true;
+    }
+  }
+
+  public rotateShowcase(deltaRad: number): void {
+    this.showcaseAutoSpin = false;
+    this.showcaseYaw += deltaRad;
+  }
+
+  public enterLobby(focus: ShowcaseFocus = 'lobby'): void {
+    this.phase = 'lobby';
     this.paused = false;
+    this.showcaseFocus = focus;
+    this.showcaseAutoSpin = focus === 'lobby';
+    this.input.setEnabled(false);
     this.input.reset();
+    this.bannerTitle = '';
+    this.bannerSubtitle = '';
+    this.feedbackText = '';
+    this.speedKmh = 0;
+    this.netWarningVisible = false;
+    this.homeLandingActive = false;
+    this.effects.clearTrail();
+    this.effects.updateHomeLandingMarker(false, 0, 0, 1);
     this.effects.updateAimVisual({
       visible: false,
       targetX: 0,
@@ -290,7 +361,56 @@ export class BadmintonEngine {
       path: [],
       isSmash: false,
     });
-    this.effects.updateHomeLandingMarker(false, 0, 0, 1);
+
+    this.player.x = 0;
+    this.player.z = 2.6;
+    this.player.vx = 0;
+    this.player.vz = 0;
+    this.player.jumpHeight = 0;
+    this.player.jumpVy = 0;
+    this.player.isAirborne = false;
+    this.player.animState = 'showcase';
+    this.player.stamina = this.player.maxStamina;
+
+    this.opponent.adapter.root.visible = false;
+    this.shuttle.active = false;
+    this.shuttle.y = -5;
+    this.emitHud();
+  }
+
+  public startMatch(config: MatchStartConfig): void {
+    this.audio.unlock();
+    this.activeMatchConfig = { ...config };
+    this.mode = config.mode;
+    this.ai.setDifficulty(config.difficulty);
+    this.playerScore = 0;
+    this.aiScore = 0;
+    this.server = 'player';
+    this.player.maxStamina = this.playerStats.maxStamina;
+    this.player.stamina = this.playerStats.maxStamina;
+    this.opponent.maxStamina = STAMINA.MAX;
+    this.opponent.stamina = STAMINA.MAX;
+    this.opponent.adapter.root.visible = true;
+    this.paused = false;
+    this.bannerTitle = '';
+    this.bannerSubtitle = '';
+    this.input.reset();
+    this.input.setEnabled(true);
+    this.setupServePositions();
+    this.emitHud();
+  }
+
+  public getActiveMatchConfig(): MatchStartConfig {
+    return { ...this.activeMatchConfig };
+  }
+
+  public togglePause(): void {
+    if (this.phase === 'lobby' || this.phase === 'match_over') {
+      return;
+    }
+    this.paused = !this.paused;
+    this.input.setEnabled(!this.paused);
+    this.input.reset();
     this.emitHud();
   }
 
@@ -324,8 +444,9 @@ export class BadmintonEngine {
   }
 
   private handleVisibilityChange(): void {
-    if (document.hidden && this.phase !== 'menu' && this.phase !== 'match_over') {
+    if (document.hidden && this.phase !== 'lobby' && this.phase !== 'match_over') {
       this.paused = true;
+      this.input.setEnabled(false);
       this.input.reset();
       this.emitHud();
     }
@@ -365,14 +486,8 @@ export class BadmintonEngine {
       this.shuttle.z = this.opponent.z + 0.32;
     }
 
-    this.player.vx = 0;
-    this.player.vz = 0;
-    this.opponent.vx = 0;
-    this.opponent.vz = 0;
-    this.player.animState = 'idle';
-    this.opponent.animState = 'idle';
-    this.player.jumpHeight = 0;
-    this.opponent.jumpHeight = 0;
+    this.resetAthleteMotion(this.player);
+    this.resetAthleteMotion(this.opponent);
 
     this.shuttle.vx = 0;
     this.shuttle.vy = 0;
@@ -388,6 +503,20 @@ export class BadmintonEngine {
     this.bannerSubtitle = this.server === 'player' ? 'GIU VA KEO NUT DANH DE GIAO' : '';
   }
 
+  private resetAthleteMotion(athlete: AthleteRuntime): void {
+    athlete.vx = 0;
+    athlete.vz = 0;
+    athlete.animState = 'idle';
+    athlete.animTime = 0;
+    athlete.swingLockTimer = 0;
+    athlete.jumpHeight = 0;
+    athlete.jumpVy = 0;
+    athlete.isAirborne = false;
+    athlete.jumpLandCooldown = 0;
+    athlete.jumpLandAnimTimer = 0;
+    athlete.contactTarget = null;
+  }
+
   private loop(nowMs: number): void {
     this.rafId = requestAnimationFrame((t) => this.loop(t));
     if (this.contextLost) {
@@ -396,6 +525,40 @@ export class BadmintonEngine {
 
     const rawDt = Math.min(PHYSICS.MAX_FRAME_DT, Math.max(0, (nowMs - this.lastTimeMs) * 0.001));
     this.lastTimeMs = nowMs;
+
+    if (this.phase === 'lobby') {
+      // Lightweight ~30fps showcase update in lobby to conserve mobile battery
+      this.lobbyRenderAccum += rawDt;
+      if (this.lobbyRenderAccum < 1 / 34) {
+        return;
+      }
+      const stepDt = Math.min(0.05, this.lobbyRenderAccum);
+      this.lobbyRenderAccum = 0;
+
+      if (this.showcaseAutoSpin) {
+        this.showcaseYaw += stepDt * 0.42;
+      }
+      this.player.animState = 'showcase';
+      this.player.adapter.updateVisual(stepDt, {
+        x: this.player.x,
+        z: this.player.z,
+        vx: 0,
+        vz: 0,
+        facingZ: 1,
+        stamina: this.player.maxStamina,
+        maxStamina: this.player.maxStamina,
+        animState: 'showcase',
+        animTime: this.elapsedSec,
+        chargeRatio: 0,
+        forehand: true,
+        contactTarget: null,
+        jumpHeight: 0,
+        showcaseYaw: this.showcaseYaw,
+      });
+      this.updateShowcaseCamera(stepDt);
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
 
     if (!this.paused) {
       if (this.hitStopTimer > 0) {
@@ -420,6 +583,37 @@ export class BadmintonEngine {
     }
   }
 
+  private updateShowcaseCamera(dt: number): void {
+    const smooth = Math.min(1, dt * 6);
+    let tx = 0;
+    let ty = 1.68;
+    let tz = 5.45;
+    let lx = 0;
+    let ly = 0.96;
+    let lz = 2.6;
+
+    if (this.showcaseFocus === 'racket') {
+      tx = 0.42;
+      ty = 1.62;
+      tz = 4.45;
+      lx = 0.14;
+      ly = 1.24;
+      lz = 2.6;
+    } else if (this.showcaseFocus === 'gear') {
+      tx = 0;
+      ty = 1.48;
+      tz = 4.95;
+      lx = 0;
+      ly = 0.92;
+      lz = 2.6;
+    }
+
+    this.camera.position.x = THREE.MathUtils.lerp(this.camera.position.x, tx, smooth);
+    this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, ty, smooth);
+    this.camera.position.z = THREE.MathUtils.lerp(this.camera.position.z, tz, smooth);
+    this.camera.lookAt(lx, ly, lz);
+  }
+
   private updateGameplay(dt: number): void {
     if (this.feedbackTimer > 0) {
       this.feedbackTimer -= dt;
@@ -434,7 +628,9 @@ export class BadmintonEngine {
       }
     }
 
-    if (this.phase === 'menu' || this.phase === 'match_over') {
+    if (this.phase === 'match_over') {
+      this.updateJumpPhysics(this.player, dt);
+      this.updateJumpPhysics(this.opponent, dt);
       this.updateAthleteVisual(this.player, dt);
       this.updateAthleteVisual(this.opponent, dt);
       return;
@@ -442,6 +638,8 @@ export class BadmintonEngine {
 
     if (this.phase === 'point_over') {
       this.phaseTimer -= dt;
+      this.updateJumpPhysics(this.player, dt);
+      this.updateJumpPhysics(this.opponent, dt);
       this.updateAthleteVisual(this.player, dt);
       this.updateAthleteVisual(this.opponent, dt);
       if (this.phaseTimer <= 0) {
@@ -452,10 +650,12 @@ export class BadmintonEngine {
 
     const snap = this.input.getSnapshot();
     const released = this.input.consumePendingRelease();
+    const jumpPressed = this.input.consumePendingJump();
+
     if (released) {
       this.bufferedShot = {
         command: released,
-        expiresAt: this.elapsedSec + PLAYER_PARAMS.INPUT_BUFFER_SEC,
+        expiresAt: this.elapsedSec + this.playerStats.inputBufferSec,
       };
     }
 
@@ -464,14 +664,28 @@ export class BadmintonEngine {
     }
 
     if (this.phase === 'serve_ready') {
+      this.updateJumpPhysics(this.player, dt);
+      this.updateJumpPhysics(this.opponent, dt);
       this.updateServeReady(dt, snap);
+      this.input.setJumpButtonUI(true, false, 0);
       this.updateAthleteVisual(this.player, dt);
       this.updateAthleteVisual(this.opponent, dt);
       return;
     }
 
+    if (jumpPressed) {
+      this.tryPlayerJump();
+    }
+
+    this.updateJumpPhysics(this.player, dt);
+    this.updateJumpPhysics(this.opponent, dt);
+
     this.moveAthlete(this.player, snap.moveX, snap.moveZ, dt, true);
     this.updateAimPreview(snap);
+
+    const jumpLocked = this.player.stamina < STAMINA.JUMP_SMASH_LOCK;
+    const cdRatio = Math.min(1, this.player.jumpLandCooldown / PLAYER_PARAMS.JUMP_LAND_COOLDOWN);
+    this.input.setJumpButtonUI(jumpLocked, this.player.isAirborne, cdRatio);
 
     const aiDecision = this.ai.update(
       dt,
@@ -482,7 +696,8 @@ export class BadmintonEngine {
       this.opponent.stamina,
       this.player.x,
       this.player.z,
-      this.mode === 'practice'
+      this.mode === 'practice',
+      this.mode === 'practice' ? this.activeMatchConfig.practiceAiReturn : true
     );
     this.moveAthlete(this.opponent, aiDecision.moveX, aiDecision.moveZ, dt, false);
 
@@ -514,6 +729,59 @@ export class BadmintonEngine {
     this.updateAthleteVisual(this.opponent, dt);
   }
 
+  private tryPlayerJump(): void {
+    if (this.player.isAirborne || this.player.jumpLandCooldown > 0) {
+      return;
+    }
+    if (this.player.stamina < STAMINA.JUMP_SMASH_LOCK) {
+      this.audio.playStaminaWarning();
+      this.showFeedback('THIEU THE LUC', 'warn');
+      return;
+    }
+
+    const cost = STAMINA.JUMP_COST * this.playerStats.staminaCostMult;
+    this.player.stamina = Math.max(0, this.player.stamina - cost);
+    this.player.isAirborne = true;
+    this.player.jumpHeight = 0.015;
+    this.player.jumpVy = this.playerStats.jumpVelocity;
+    this.player.animState = 'jump_rise';
+    this.player.animTime = 0;
+    this.audio.playJumpTakeoff();
+  }
+
+  private updateJumpPhysics(athlete: AthleteRuntime, dt: number): void {
+    if (athlete.jumpLandCooldown > 0) {
+      athlete.jumpLandCooldown = Math.max(0, athlete.jumpLandCooldown - dt);
+    }
+    if (athlete.jumpLandAnimTimer > 0) {
+      athlete.jumpLandAnimTimer = Math.max(0, athlete.jumpLandAnimTimer - dt);
+    }
+
+    if (!athlete.isAirborne) {
+      athlete.jumpHeight = 0;
+      athlete.jumpVy = 0;
+      return;
+    }
+
+    athlete.jumpVy -= PLAYER_PARAMS.JUMP_GRAVITY * dt;
+    athlete.jumpHeight += athlete.jumpVy * dt;
+
+    if (athlete.jumpHeight <= 0) {
+      athlete.jumpHeight = 0;
+      athlete.jumpVy = 0;
+      athlete.isAirborne = false;
+      athlete.jumpLandCooldown = PLAYER_PARAMS.JUMP_LAND_COOLDOWN;
+      athlete.jumpLandAnimTimer = 0.2;
+      if (athlete.swingLockTimer <= 0.04) {
+        athlete.animState = 'jump_land';
+        athlete.animTime = 0;
+      }
+      if (athlete.side === 'player') {
+        this.audio.playShoeSqueak(0.35);
+      }
+    }
+  }
+
   private updateServeReady(dt: number, snap: ReturnType<InputController['getSnapshot']>): void {
     if (this.server === 'player') {
       const box = getServiceBoxBounds('player', this.playerScore);
@@ -522,14 +790,23 @@ export class BadmintonEngine {
       const maxPx = isEven ? COURT.SINGLES_HALF_WIDTH - 0.35 : -0.25;
 
       this.player.x = Math.max(minPx, Math.min(maxPx, this.player.x + snap.moveX * 2.2 * dt));
-      this.player.z = Math.max(COURT.SHORT_SERVICE_LINE + 0.35, Math.min(COURT.HALF_LENGTH - 0.5, this.player.z + snap.moveZ * 2.2 * dt));
+      this.player.z = Math.max(
+        COURT.SHORT_SERVICE_LINE + 0.35,
+        Math.min(COURT.HALF_LENGTH - 0.5, this.player.z + snap.moveZ * 2.2 * dt)
+      );
 
       this.shuttle.x = this.player.x - 0.16;
       this.shuttle.y = 1.12;
       this.shuttle.z = this.player.z - 0.32;
 
       if (snap.charge) {
-        const target = this.computeServeTarget(box, snap.charge.shotType, snap.charge.powerRatio, snap.charge.aimOffsetX, snap.charge.aimOffsetZ);
+        const target = this.computeServeTarget(
+          box,
+          snap.charge.shotType,
+          snap.charge.powerRatio,
+          snap.charge.aimOffsetX,
+          snap.charge.aimOffsetZ
+        );
         const solved = solveShotVelocity({
           originX: this.shuttle.x,
           originY: this.shuttle.y,
@@ -542,6 +819,13 @@ export class BadmintonEngine {
           stamina: this.player.stamina,
           collectPath: true,
         });
+        solved.dispersionRadius = computeDispersionRadius(
+          this.player.stamina,
+          'serve',
+          0.25,
+          this.playerStats.dispersionMult,
+          this.playerStats.maxStamina
+        );
         this.lastSolvePreview = solved;
         this.player.animState = 'charge';
         this.player.forehand = true;
@@ -575,7 +859,13 @@ export class BadmintonEngine {
       if (this.bufferedShot) {
         const cmd = this.bufferedShot.command;
         this.bufferedShot = null;
-        const target = this.computeServeTarget(box, cmd.shotType, cmd.powerRatio, cmd.aimOffsetX, cmd.aimOffsetZ);
+        const target = this.computeServeTarget(
+          box,
+          cmd.shotType,
+          cmd.powerRatio,
+          cmd.aimOffsetX,
+          cmd.aimOffsetZ
+        );
         const solved = solveShotVelocity({
           originX: this.shuttle.x,
           originY: this.shuttle.y,
@@ -643,21 +933,24 @@ export class BadmintonEngine {
     aimOffsetX: number,
     aimOffsetZ: number
   ): { x: number; z: number; effectiveShot: ShotType; smashLocked: boolean } {
-    const reachFactor = computeStaminaReachFactor(this.player.stamina);
-    const maxWidth = (COURT.SINGLES_HALF_WIDTH - 0.18) * reachFactor;
+    const normalizedStamina = (this.player.stamina / this.playerStats.maxStamina) * STAMINA.MAX;
+    const reachFactor = computeStaminaReachFactor(normalizedStamina);
+    const powerBonus = this.playerStats.powerRangeBonus;
+    const maxWidth = Math.min(COURT.SINGLES_HALF_WIDTH - 0.14, (COURT.SINGLES_HALF_WIDTH - 0.18) * reachFactor + powerBonus * 0.12);
     const x = THREE.MathUtils.clamp(aimOffsetX * maxWidth, -maxWidth, maxWidth);
 
     let effectiveShot: ShotType = shotBtn;
     let smashLocked = false;
+    const airborne = this.player.isAirborne && this.player.jumpHeight > 0.08;
 
     if (shotBtn === 'smash') {
-      const canJump =
-        this.shuttle.y >= PLAYER_PARAMS.JUMP_SMASH_MIN_SHUTTLE_Y &&
-        this.player.stamina >= STAMINA.JUMP_SMASH_LOCK;
-      if (this.player.stamina < STAMINA.JUMP_SMASH_LOCK) {
+      const canOverheadSmash =
+        airborne ||
+        this.shuttle.y >= PLAYER_PARAMS.JUMP_SMASH_MIN_SHUTTLE_Y;
+      if (this.player.stamina < STAMINA.JUMP_SMASH_LOCK && !airborne) {
         smashLocked = true;
         effectiveShot = 'drive';
-      } else if (!canJump && this.shuttle.y < 1.62) {
+      } else if (!canOverheadSmash && this.shuttle.y < 1.62) {
         effectiveShot = 'drive';
       } else {
         effectiveShot = 'smash';
@@ -669,20 +962,42 @@ export class BadmintonEngine {
       const baseZ = -0.82 - powerRatio * 1.1;
       z = THREE.MathUtils.clamp(baseZ + aimOffsetZ * 0.95, -2.55, -0.58);
     } else if (effectiveShot === 'smash') {
-      const deepMax = -2.1 - (3.85 * reachFactor);
-      const baseZ = THREE.MathUtils.lerp(-2.2, deepMax, powerRatio);
-      z = THREE.MathUtils.clamp(baseZ + aimOffsetZ * 1.55, -COURT.HALF_LENGTH + 0.25, -1.65);
+      const airSteepBonus = airborne ? 0.35 : 0;
+      const deepMax = Math.max(
+        -COURT.HALF_LENGTH + 0.18,
+        -2.1 - 3.65 * reachFactor - powerBonus * 0.85
+      );
+      const nearMin = Math.max(-2.2, -1.65 + airSteepBonus);
+      const baseZ = THREE.MathUtils.lerp(-2.2 + airSteepBonus * 0.6, deepMax, powerRatio);
+      z = THREE.MathUtils.clamp(baseZ + aimOffsetZ * 1.55, -COURT.HALF_LENGTH + 0.18, nearMin);
     } else if (effectiveShot === 'drive') {
-      const deepMax = -2.6 - (3.3 * reachFactor);
+      const deepMax = Math.max(
+        -COURT.HALF_LENGTH + 0.2,
+        -2.6 - 3.2 * reachFactor - powerBonus * 0.65
+      );
       const baseZ = THREE.MathUtils.lerp(-2.8, deepMax, powerRatio);
-      z = THREE.MathUtils.clamp(baseZ + aimOffsetZ * 1.4, -COURT.HALF_LENGTH + 0.25, -2.1);
+      z = THREE.MathUtils.clamp(baseZ + aimOffsetZ * 1.4, -COURT.HALF_LENGTH + 0.2, -2.05);
     } else {
-      const deepMax = -2.75 - (3.85 * reachFactor);
+      const deepMax = Math.max(
+        -COURT.HALF_LENGTH + 0.16,
+        -2.75 - 3.65 * reachFactor - powerBonus * 0.85
+      );
       const baseZ = THREE.MathUtils.lerp(-2.85, deepMax, powerRatio);
-      z = THREE.MathUtils.clamp(baseZ + aimOffsetZ * 1.45, -COURT.HALF_LENGTH + 0.2, -2.35);
+      z = THREE.MathUtils.clamp(baseZ + aimOffsetZ * 1.45, -COURT.HALF_LENGTH + 0.16, -2.3);
     }
 
     return { x, z, effectiveShot, smashLocked };
+  }
+
+  private computeAirborneContactY(effectiveShot: ShotType, shuttleY: number): number {
+    if (this.player.isAirborne && this.player.jumpHeight > 0.08) {
+      const elevatedReach = 2.02 + this.player.jumpHeight * 0.94;
+      return Math.min(3.35, Math.max(shuttleY, elevatedReach));
+    }
+    if (effectiveShot === 'smash') {
+      return Math.max(2.1, Math.min(2.65, shuttleY));
+    }
+    return shuttleY;
   }
 
   private updateAimPreview(snap: ReturnType<InputController['getSnapshot']>): void {
@@ -712,12 +1027,17 @@ export class BadmintonEngine {
 
     const originX = this.homeLandingActive ? this.homeLandingX : this.player.x;
     const originZ = this.homeLandingActive ? Math.max(0.45, this.homeLandingZ) : Math.max(0.45, this.player.z);
-    const originY =
-      effectiveShot === 'smash'
-        ? Math.max(2.15, Math.min(2.65, this.shuttle.y))
-        : effectiveShot === 'drop'
-          ? Math.max(1.45, Math.min(2.2, this.shuttle.y))
-          : Math.max(1.25, Math.min(2.15, this.shuttle.y));
+
+    let originY: number;
+    if (this.player.isAirborne && this.player.jumpHeight > 0.08) {
+      originY = this.computeAirborneContactY(effectiveShot, this.shuttle.y);
+    } else if (effectiveShot === 'smash') {
+      originY = Math.max(2.15, Math.min(2.65, this.shuttle.y));
+    } else if (effectiveShot === 'drop') {
+      originY = Math.max(1.45, Math.min(2.2, this.shuttle.y));
+    } else {
+      originY = Math.max(1.25, Math.min(2.15, this.shuttle.y));
+    }
 
     const solved = solveShotVelocity({
       originX,
@@ -733,15 +1053,21 @@ export class BadmintonEngine {
     });
 
     const reachDist = Math.hypot(originX - this.player.x, originZ - this.player.z);
-    const stretch = reachDist / PLAYER_PARAMS.REACH_RADIUS_XZ;
-    solved.dispersionRadius = computeDispersionRadius(this.player.stamina, effectiveShot, stretch);
+    const stretch = reachDist / this.playerStats.reachRadiusXZ;
+    solved.dispersionRadius = computeDispersionRadius(
+      this.player.stamina,
+      effectiveShot,
+      stretch,
+      this.playerStats.dispersionMult,
+      this.playerStats.maxStamina
+    );
 
     this.lastSolvePreview = solved;
     this.lastPreviewShotType = effectiveShot;
     this.netWarningVisible = solved.netBlocked;
 
     this.player.forehand = originX >= this.player.x - 0.12;
-    if (this.player.swingLockTimer <= 0) {
+    if (this.player.swingLockTimer <= 0 && !this.player.isAirborne) {
       this.player.animState = 'charge';
     }
 
@@ -764,12 +1090,13 @@ export class BadmintonEngine {
       return false;
     }
 
+    const airborne = this.player.isAirborne && this.player.jumpHeight > 0.08;
+    const reachXZ = this.playerStats.reachRadiusXZ + (airborne ? 0.1 : 0);
+    const minY = airborne ? PLAYER_PARAMS.REACH_MIN_Y + this.player.jumpHeight * 0.35 : PLAYER_PARAMS.REACH_MIN_Y;
+    const maxY = PLAYER_PARAMS.REACH_MAX_Y + this.player.jumpHeight * PLAYER_PARAMS.JUMP_AIR_REACH_BONUS_Y;
+
     const distXZ = Math.hypot(this.shuttle.x - this.player.x, this.shuttle.z - this.player.z);
-    if (
-      distXZ > PLAYER_PARAMS.REACH_RADIUS_XZ ||
-      this.shuttle.y < PLAYER_PARAMS.REACH_MIN_Y ||
-      this.shuttle.y > PLAYER_PARAMS.REACH_MAX_Y
-    ) {
+    if (distXZ > reachXZ || this.shuttle.y < minY || this.shuttle.y > maxY) {
       return false;
     }
 
@@ -785,27 +1112,35 @@ export class BadmintonEngine {
       this.showFeedback('THIEU THE LUC', 'warn');
     }
 
-    const stretchRatio = distXZ / PLAYER_PARAMS.REACH_RADIUS_XZ;
+    const stretchRatio = distXZ / reachXZ;
+    const sweetBonus = this.playerStats.perfectWindowBonus;
+    const lowThreshold = STAMINA.LOW_THRESHOLD * (this.playerStats.maxStamina / STAMINA.MAX);
+
     let timingGrade: TimingGrade = 'perfect';
-    if (this.shuttle.y > 2.35 && this.shuttle.vy > 1.8) {
+    if (!airborne && this.shuttle.y > 2.35 + sweetBonus * 1.4 && this.shuttle.vy > 1.8) {
       timingGrade = 'early';
-    } else if (this.shuttle.y < 0.72 || stretchRatio > 0.82) {
+    } else if (this.shuttle.y < 0.72 - sweetBonus || stretchRatio > 0.82 + sweetBonus * 0.7) {
       timingGrade = 'late';
-    } else if (this.player.stamina < STAMINA.LOW_THRESHOLD && stretchRatio > 0.6) {
+    } else if (this.player.stamina < lowThreshold && stretchRatio > 0.6 + sweetBonus) {
       timingGrade = 'late';
     }
 
-    const dispersion = computeDispersionRadius(this.player.stamina, effectiveShot, stretchRatio);
+    const dispersion = computeDispersionRadius(
+      this.player.stamina,
+      effectiveShot,
+      stretchRatio,
+      this.playerStats.dispersionMult,
+      this.playerStats.maxStamina
+    );
     const dispersed = applyDispersionToTarget(x, z, dispersion, timingGrade);
 
-    const isJumpSmash =
-      effectiveShot === 'smash' &&
-      !smashLocked &&
-      this.shuttle.y >= PLAYER_PARAMS.JUMP_SMASH_MIN_SHUTTLE_Y;
-
-    const contactY = isJumpSmash
-      ? Math.min(2.85, Math.max(this.shuttle.y, 2.25))
+    const isJumpSmash = effectiveShot === 'smash' && !smashLocked && airborne;
+    const contactY = airborne
+      ? this.computeAirborneContactY(effectiveShot, this.shuttle.y)
       : this.shuttle.y;
+
+    // Sync shuttle origin height with exact ballistics solve origin
+    this.shuttle.y = contactY;
 
     const solved = solveShotVelocity({
       originX: this.shuttle.x,
@@ -819,25 +1154,38 @@ export class BadmintonEngine {
       stamina: this.player.stamina,
     });
 
-    if (this.shuttle.z < 2.2 && stretchRatio > 0.65 && !isJumpSmash) {
+    if (this.shuttle.z < 2.2 && stretchRatio > 0.65 && !airborne) {
       this.player.animState = 'lunge';
-      this.player.stamina = Math.max(0, this.player.stamina - STAMINA.LUNGE_COST);
+      this.player.stamina = Math.max(0, this.player.stamina - STAMINA.LUNGE_COST * this.playerStats.staminaCostMult);
     }
 
-    this.spendShotStamina(this.player, effectiveShot, cmd.powerRatio, isJumpSmash);
+    this.spendShotStamina(this.player, effectiveShot, cmd.powerRatio, isJumpSmash, true);
     this.launchShuttle(this.player, solved, effectiveShot, isJumpSmash, timingGrade);
 
-    const label = timingGrade === 'perfect' ? 'CHUAN' : timingGrade === 'early' ? 'SOM' : 'TRE';
-    this.showFeedback(label, timingGrade === 'perfect' ? 'good' : 'warn');
+    const label = isJumpSmash
+      ? timingGrade === 'perfect'
+        ? 'JUMP SMASH CHUAN'
+        : 'JUMP SMASH'
+      : timingGrade === 'perfect'
+        ? 'CHUAN'
+        : timingGrade === 'early'
+          ? 'SOM'
+          : 'TRE';
+    this.showFeedback(label, timingGrade === 'perfect' || isJumpSmash ? 'good' : 'warn');
 
-    if (isJumpSmash) {
-      this.hitStopTimer = timingGrade === 'perfect' ? 0.042 : 0.028;
-      this.cameraShakeTime = 0.22;
-      this.cameraShakeIntensity = timingGrade === 'perfect' ? 0.16 : 0.1;
-      this.cameraZoomBoost = 0.72;
-      if (timingGrade === 'perfect' && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    if (isJumpSmash || (effectiveShot === 'smash' && timingGrade === 'perfect')) {
+      this.hitStopTimer = isJumpSmash ? (timingGrade === 'perfect' ? 0.045 : 0.032) : 0.022;
+      this.cameraShakeTime = isJumpSmash ? 0.24 : 0.14;
+      this.cameraShakeIntensity = isJumpSmash ? (timingGrade === 'perfect' ? 0.17 : 0.12) : 0.08;
+      this.cameraZoomBoost = isJumpSmash ? 0.78 : 0.4;
+      if (
+        isJumpSmash &&
+        timingGrade === 'perfect' &&
+        typeof navigator !== 'undefined' &&
+        typeof navigator.vibrate === 'function'
+      ) {
         try {
-          navigator.vibrate(25);
+          navigator.vibrate(28);
         } catch {
           // Ignore unsupported browser vibration errors
         }
@@ -865,9 +1213,12 @@ export class BadmintonEngine {
       decision.shotType === 'smash' &&
       this.opponent.stamina >= STAMINA.JUMP_SMASH_LOCK;
 
+    const contactY = isJumpSmash ? Math.max(this.shuttle.y, 2.32) : this.shuttle.y;
+    this.shuttle.y = contactY;
+
     const solved = solveShotVelocity({
       originX: this.shuttle.x,
-      originY: isJumpSmash ? Math.max(this.shuttle.y, 2.2) : this.shuttle.y,
+      originY: contactY,
       originZ: this.shuttle.z,
       targetX: decision.targetX,
       targetZ: decision.targetZ,
@@ -877,7 +1228,13 @@ export class BadmintonEngine {
       stamina: this.opponent.stamina,
     });
 
-    this.spendShotStamina(this.opponent, decision.shotType, decision.powerRatio, isJumpSmash);
+    if (isJumpSmash && !this.opponent.isAirborne) {
+      this.opponent.isAirborne = true;
+      this.opponent.jumpHeight = 0.28;
+      this.opponent.jumpVy = 2.8;
+    }
+
+    this.spendShotStamina(this.opponent, decision.shotType, decision.powerRatio, isJumpSmash, false);
     this.launchShuttle(this.opponent, solved, decision.shotType, isJumpSmash, 'perfect');
   }
 
@@ -885,17 +1242,21 @@ export class BadmintonEngine {
     athlete: AthleteRuntime,
     shotType: ShotType,
     powerRatio: number,
-    isJumpSmash: boolean
+    isJumpSmash: boolean,
+    isPlayer: boolean
   ): void {
     let cost = 0;
     if (shotType === 'smash') {
-      cost = STAMINA.SMASH_BASE_COST + powerRatio * STAMINA.SMASH_POWER_COST + (isJumpSmash ? 4 : 0);
+      cost = STAMINA.SMASH_BASE_COST + powerRatio * STAMINA.SMASH_POWER_COST + (isJumpSmash ? 3.5 : 0);
     } else if (shotType === 'clear') {
       cost = STAMINA.CLEAR_BASE_COST + powerRatio * STAMINA.CLEAR_POWER_COST;
     } else if (shotType === 'drive') {
       cost = STAMINA.DRIVE_COST;
     } else if (shotType === 'drop') {
       cost = STAMINA.DROP_COST;
+    }
+    if (isPlayer) {
+      cost *= this.playerStats.staminaCostMult;
     }
     athlete.stamina = Math.max(0, athlete.stamina - cost);
   }
@@ -928,14 +1289,10 @@ export class BadmintonEngine {
     hitter.contactTarget = new THREE.Vector3(this.shuttle.x, this.shuttle.y, this.shuttle.z);
     hitter.animState = mapShotTypeToAnim(shotType, isJumpSmash);
     hitter.animTime = 0;
-    hitter.swingLockTimer = isJumpSmash ? 0.52 : 0.3;
-
-    if (isJumpSmash) {
-      hitter.jumpTimer = 0.52;
-    }
+    hitter.swingLockTimer = isJumpSmash ? 0.44 : 0.3;
 
     const receiver = hitter.side === 'player' ? this.opponent : this.player;
-    if (receiver.swingLockTimer <= 0) {
+    if (receiver.swingLockTimer <= 0 && !receiver.isAirborne) {
       receiver.animState = 'split_step';
       receiver.animTime = 0;
     }
@@ -945,7 +1302,7 @@ export class BadmintonEngine {
     this.effects.spawnHitBurst(this.shuttle.x, this.shuttle.y, this.shuttle.z, shotType === 'smash');
     this.audio.playShot(shotType, solved.speedKmh, timing);
 
-    if (shotType === 'smash' || solved.speedKmh >= 180) {
+    if (shotType === 'smash' || solved.speedKmh >= 175) {
       this.speedKmh = solved.speedKmh;
       this.speedTimer = 1.45;
     }
@@ -1025,13 +1382,17 @@ export class BadmintonEngine {
       reason = 'NGOAI BIEN';
     }
 
-    this.player.stamina = Math.min(STAMINA.MAX, this.player.stamina + STAMINA.REGEN_BETWEEN_POINTS);
-    this.opponent.stamina = Math.min(STAMINA.MAX, this.opponent.stamina + STAMINA.REGEN_BETWEEN_POINTS);
+    const regenBetween = STAMINA.REGEN_BETWEEN_POINTS * this.playerStats.staminaRegenMult;
+    this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + regenBetween);
+    this.opponent.stamina = Math.min(this.opponent.maxStamina, this.opponent.stamina + STAMINA.REGEN_BETWEEN_POINTS);
 
     if (this.mode === 'practice') {
+      if (this.activeMatchConfig.practiceFastStamina) {
+        this.player.stamina = this.player.maxStamina;
+      }
       this.server = 'player';
       this.phase = 'point_over';
-      this.phaseTimer = 1.05;
+      this.phaseTimer = 0.95;
       this.bannerTitle = reason;
       this.bannerSubtitle = 'CHE DO TAP LUYEN';
       this.audio.playPointTone(winner === 'player');
@@ -1050,20 +1411,34 @@ export class BadmintonEngine {
     this.bannerSubtitle = reason;
     this.audio.playPointTone(winner === 'player');
 
+    const targetPoints = this.activeMatchConfig.pointsToWin || MATCH_RULES.POINTS_TO_WIN;
+    const maxCap = Math.min(MATCH_RULES.MAX_POINTS, targetPoints + 9);
+
     const playerWon =
-      (this.playerScore >= MATCH_RULES.POINTS_TO_WIN &&
-        this.playerScore - this.aiScore >= MATCH_RULES.WIN_BY) ||
-      this.playerScore >= MATCH_RULES.MAX_POINTS;
+      (this.playerScore >= targetPoints && this.playerScore - this.aiScore >= MATCH_RULES.WIN_BY) ||
+      this.playerScore >= maxCap;
 
     const aiWon =
-      (this.aiScore >= MATCH_RULES.POINTS_TO_WIN &&
-        this.aiScore - this.playerScore >= MATCH_RULES.WIN_BY) ||
-      this.aiScore >= MATCH_RULES.MAX_POINTS;
+      (this.aiScore >= targetPoints && this.aiScore - this.playerScore >= MATCH_RULES.WIN_BY) ||
+      this.aiScore >= maxCap;
 
     if (playerWon || aiWon) {
       this.phase = 'match_over';
+      this.input.setEnabled(false);
+      this.input.reset();
       this.bannerTitle = playerWon ? 'CHIEN THANG' : 'THUA CUOC';
       this.bannerSubtitle = `${this.playerScore} - ${this.aiScore}`;
+      this.emitHud();
+      this.onMatchComplete?.({
+        mode: this.mode,
+        playerWon,
+        playerScore: this.playerScore,
+        aiScore: this.aiScore,
+        tierId: this.activeMatchConfig.tierId,
+        tierName: this.activeMatchConfig.tierName,
+        entryFee: this.activeMatchConfig.entryFee,
+        rewardCoins: this.activeMatchConfig.rewardCoins,
+      });
     } else {
       this.phase = 'point_over';
       this.phaseTimer = MATCH_RULES.POINT_RESET_DELAY;
@@ -1082,23 +1457,31 @@ export class BadmintonEngine {
     const normZ = mag > 1 ? inputZ / mag : inputZ;
     const clampedMag = Math.min(1, mag);
 
-    const staminaMult =
-      athlete.stamina < STAMINA.LOW_THRESHOLD ? PLAYER_PARAMS.LOW_STAMINA_SPEED_MULT : 1.0;
-    const maxSpeed = PLAYER_PARAMS.BASE_MAX_SPEED * staminaMult;
+    const lowThreshold = STAMINA.LOW_THRESHOLD * (athlete.maxStamina / STAMINA.MAX);
+    const staminaMult = athlete.stamina < lowThreshold ? PLAYER_PARAMS.LOW_STAMINA_SPEED_MULT : 1.0;
+
+    const baseSpeed = isPlayer
+      ? this.playerStats.moveSpeed
+      : PLAYER_PARAMS.BASE_MAX_SPEED * this.activeMatchConfig.aiSpeedBoost;
+    const airControlMult = athlete.isAirborne ? 0.65 : 1.0;
+    const maxSpeed = baseSpeed * staminaMult * airControlMult;
 
     const targetVx = normX * maxSpeed;
     const targetVz = normZ * maxSpeed;
 
     const prevSpeed = Math.hypot(athlete.vx, athlete.vz);
-    const dotTurn = prevSpeed > 2.2 && clampedMag > 0.65
-      ? (athlete.vx * targetVx + athlete.vz * targetVz) / (prevSpeed * maxSpeed)
-      : 1;
+    const dotTurn =
+      !athlete.isAirborne && prevSpeed > 2.2 && clampedMag > 0.65
+        ? (athlete.vx * targetVx + athlete.vz * targetVz) / (prevSpeed * Math.max(0.01, maxSpeed))
+        : 1;
 
     if (dotTurn < -0.25) {
-      this.audio.playShoeSqueak(Math.min(1, prevSpeed / maxSpeed));
+      this.audio.playShoeSqueak(Math.min(1, prevSpeed / Math.max(0.01, maxSpeed)));
     }
 
-    const rate = clampedMag > 0.05 ? PLAYER_PARAMS.ACCEL : PLAYER_PARAMS.DECEL;
+    const accelRate = isPlayer ? this.playerStats.moveAccel : PLAYER_PARAMS.ACCEL;
+    const decelRate = isPlayer ? this.playerStats.moveDecel : PLAYER_PARAMS.DECEL;
+    const rate = (clampedMag > 0.05 ? accelRate : decelRate) * (athlete.isAirborne ? 0.35 : 1.0);
     athlete.vx += (targetVx - athlete.vx) * Math.min(1, rate * dt);
     athlete.vz += (targetVz - athlete.vz) * Math.min(1, rate * dt);
 
@@ -1115,32 +1498,42 @@ export class BadmintonEngine {
     }
 
     const speed = Math.hypot(athlete.vx, athlete.vz);
-    if (speed > maxSpeed * 0.72) {
-      athlete.stamina = Math.max(0, athlete.stamina - STAMINA.SPRINT_DRAIN_PER_SEC * dt);
+    const regenMult = isPlayer
+      ? this.playerStats.staminaRegenMult * (this.mode === 'practice' && this.activeMatchConfig.practiceFastStamina ? 3.2 : 1.0)
+      : 1.0;
+    const drainMult = isPlayer ? this.playerStats.staminaCostMult : 1.0;
+
+    if (!athlete.isAirborne && speed > maxSpeed * 0.72) {
+      const sprintDrain = STAMINA.SPRINT_DRAIN_PER_SEC * drainMult;
+      if (isPlayer && this.mode === 'practice' && this.activeMatchConfig.practiceFastStamina) {
+        athlete.stamina = Math.min(athlete.maxStamina, athlete.stamina + STAMINA.REGEN_WALK_PER_SEC * regenMult * dt);
+      } else {
+        athlete.stamina = Math.max(0, athlete.stamina - sprintDrain * dt);
+      }
     } else if (speed < 0.4) {
-      athlete.stamina = Math.min(STAMINA.MAX, athlete.stamina + STAMINA.REGEN_IDLE_PER_SEC * dt);
+      athlete.stamina = Math.min(athlete.maxStamina, athlete.stamina + STAMINA.REGEN_IDLE_PER_SEC * regenMult * dt);
     } else {
-      athlete.stamina = Math.min(STAMINA.MAX, athlete.stamina + STAMINA.REGEN_WALK_PER_SEC * dt);
+      athlete.stamina = Math.min(athlete.maxStamina, athlete.stamina + STAMINA.REGEN_WALK_PER_SEC * regenMult * dt);
     }
   }
 
   private updateAthleteVisual(athlete: AthleteRuntime, dt: number): void {
     athlete.animTime += dt;
 
-    if (athlete.jumpTimer > 0) {
-      athlete.jumpTimer = Math.max(0, athlete.jumpTimer - dt);
-      const p = 1 - athlete.jumpTimer / 0.52;
-      athlete.jumpHeight = Math.sin(p * Math.PI) * PLAYER_PARAMS.JUMP_SMASH_APEX_BOOST;
-    } else {
-      athlete.jumpHeight = 0;
-    }
-
     if (athlete.swingLockTimer > 0) {
       athlete.swingLockTimer -= dt;
       if (athlete.swingLockTimer <= 0) {
         athlete.contactTarget = null;
-        athlete.animState = 'idle';
+        athlete.animState = athlete.isAirborne ? 'jump_air' : 'idle';
       }
+    } else if (athlete.isAirborne) {
+      if (athlete.animState === 'jump_rise' && athlete.animTime < 0.12) {
+        // Keep takeoff burst
+      } else {
+        athlete.animState = 'jump_air';
+      }
+    } else if (athlete.jumpLandAnimTimer > 0) {
+      athlete.animState = 'jump_land';
     } else if (athlete.animState !== 'charge') {
       const speed = Math.hypot(athlete.vx, athlete.vz);
       if (athlete.animState === 'split_step' && athlete.animTime < 0.18) {
@@ -1158,12 +1551,14 @@ export class BadmintonEngine {
       vz: athlete.vz,
       facingZ: athlete.side === 'player' ? -1 : 1,
       stamina: athlete.stamina,
+      maxStamina: athlete.maxStamina,
       animState: athlete.animState,
       animTime: athlete.animTime,
       chargeRatio: snap?.charge?.powerRatio ?? 0,
       forehand: athlete.forehand,
       contactTarget: athlete.contactTarget,
       jumpHeight: athlete.jumpHeight,
+      jumpVy: athlete.jumpVy,
     });
   }
 
@@ -1177,7 +1572,7 @@ export class BadmintonEngine {
     let shakeY = 0;
     if (this.cameraShakeTime > 0) {
       this.cameraShakeTime = Math.max(0, this.cameraShakeTime - dt);
-      const amp = this.cameraShakeIntensity * (this.cameraShakeTime / 0.22);
+      const amp = this.cameraShakeIntensity * (this.cameraShakeTime / 0.24);
       shakeX = (Math.random() * 2 - 1) * amp;
       shakeY = (Math.random() * 2 - 1) * amp;
     }
@@ -1191,11 +1586,7 @@ export class BadmintonEngine {
     this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, desiredY, smooth);
     this.camera.position.z = THREE.MathUtils.lerp(this.camera.position.z, desiredZ, smooth);
 
-    this.camera.lookAt(
-      this.baseLookAt.x + trackX * 0.4,
-      this.baseLookAt.y,
-      this.baseLookAt.z
-    );
+    this.camera.lookAt(this.baseLookAt.x + trackX * 0.4, this.baseLookAt.y, this.baseLookAt.z);
   }
 
   private showFeedback(text: string, tone: HudState['feedbackTone']): void {
@@ -1208,20 +1599,29 @@ export class BadmintonEngine {
     this.onHudUpdate({
       playerScore: this.playerScore,
       aiScore: this.aiScore,
+      pointsToWin: this.activeMatchConfig.pointsToWin,
       playerStamina: Math.round(this.player.stamina),
+      playerMaxStamina: Math.round(this.player.maxStamina),
       aiStamina: Math.round(this.opponent.stamina),
+      aiMaxStamina: Math.round(this.opponent.maxStamina),
       server: this.server,
       mode: this.mode,
       difficulty: this.ai.getDifficulty(),
       phase: this.phase,
-      smashLocked: this.player.stamina < STAMINA.JUMP_SMASH_LOCK,
+      tierName: this.activeMatchConfig.tierName ?? (this.mode === 'practice' ? 'TAP LUYEN' : 'TRAN DAU'),
+      entryFee: this.activeMatchConfig.entryFee,
+      rewardCoins: this.activeMatchConfig.rewardCoins,
+      smashLocked: this.player.stamina < STAMINA.JUMP_SMASH_LOCK && !this.player.isAirborne,
+      jumpLocked: this.player.stamina < STAMINA.JUMP_SMASH_LOCK,
+      isAirborne: this.player.isAirborne,
       speedKmh: this.speedKmh,
       speedVisible: this.speedTimer > 0 && this.speedKmh > 0,
       feedbackText: this.feedbackText,
       feedbackTone: this.feedbackTone,
       bannerTitle: this.bannerTitle,
       bannerSubtitle: this.bannerSubtitle,
-      netWarningVisible: this.netWarningVisible && this.lastSolvePreview !== null && this.lastPreviewShotType === 'smash',
+      netWarningVisible:
+        this.netWarningVisible && this.lastSolvePreview !== null && this.lastPreviewShotType === 'smash',
       paused: this.paused,
       muted: this.audio.isMuted(),
     });
