@@ -27,7 +27,7 @@ export const UPGRADE_DEFINITIONS: UpgradeStatDefinition[] = [
     label: 'SUC BEN',
     shortDesc: 'Tang gioi han TL toi da va toc do hoi TL.',
     unitLabel: 'TL',
-    baseCost: 350,
+    baseCost: 550,
     formatValue: (lv) => `${Math.round(STAMINA.MAX + (lv - 1) * 6)} TL (+${(lv - 1) * 6}% hoi)`,
   },
   {
@@ -35,7 +35,7 @@ export const UPGRADE_DEFINITIONS: UpgradeStatDefinition[] = [
     label: 'TOC DO',
     shortDesc: 'Tang toc do chay va gia toc doi huong.',
     unitLabel: 'm/s',
-    baseCost: 400,
+    baseCost: 620,
     formatValue: (lv) => `${(PLAYER_PARAMS.BASE_MAX_SPEED + (lv - 1) * 0.16).toFixed(2)} m/s`,
   },
   {
@@ -43,7 +43,7 @@ export const UPGRADE_DEFINITIONS: UpgradeStatDefinition[] = [
     label: 'SUC MANH',
     shortDesc: 'Mo rong tam sau PHONG/SMASH va luc bat nhay.',
     unitLabel: 'Luc',
-    baseCost: 450,
+    baseCost: 700,
     formatValue: (lv) => `+${((lv - 1) * 0.08).toFixed(2)}m sau | Nhay ${(PLAYER_PARAMS.JUMP_BASE_VELOCITY + (lv - 1) * 0.11).toFixed(2)}`,
   },
   {
@@ -51,7 +51,7 @@ export const UPGRADE_DEFINITIONS: UpgradeStatDefinition[] = [
     label: 'CHINH XAC',
     shortDesc: 'Giam vung sai so vong nham va noi vung diem ngot CHUAN.',
     unitLabel: 'Sai so',
-    baseCost: 400,
+    baseCost: 620,
     formatValue: (lv) => `-${Math.round((lv - 1) * 4.2)}% sai so`,
   },
   {
@@ -59,7 +59,7 @@ export const UPGRADE_DEFINITIONS: UpgradeStatDefinition[] = [
     label: 'PHAN XA',
     shortDesc: 'Tang tam voi vot va thoi gian dem nut danh.',
     unitLabel: 'Tam voi',
-    baseCost: 380,
+    baseCost: 580,
     formatValue: (lv) => `${(PLAYER_PARAMS.REACH_RADIUS_XZ + (lv - 1) * 0.028).toFixed(2)}m | Dem ${Math.round((PLAYER_PARAMS.INPUT_BUFFER_SEC + (lv - 1) * 0.009) * 1000)}ms`,
   },
 ];
@@ -70,7 +70,7 @@ export function getUpgradeCost(key: UpgradeStatKey, currentLevel: number): numbe
   }
   const def = UPGRADE_DEFINITIONS.find((d) => d.key === key);
   const base = def ? def.baseCost : 400;
-  return Math.round((base * Math.pow(1.48, currentLevel - 1)) / 50) * 50;
+  return Math.round((base * Math.pow(1.52, currentLevel - 1)) / 50) * 50;
 }
 
 export function computeEffectiveStats(profile: Pick<UserProfile, 'upgrades' | 'equippedRacketId'>): EffectivePlayerStats {

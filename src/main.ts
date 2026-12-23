@@ -6,12 +6,19 @@ import './styles/shop.css';
 
 import { getMatchTierById } from './data/matches';
 import { getRacketById } from './data/rackets';
-import { MatchResultSummary, MatchStartConfig, MatchTier, PracticeConfig, UserProfile } from './data/types';
+import {
+  MatchResultSummary,
+  MatchStartConfig,
+  MatchTier,
+  PracticeConfig,
+  UserProfile,
+} from './data/types';
 import { computeEffectiveStats } from './data/upgrades';
 import { STAMINA } from './game/constants';
 import { BadmintonEngine, HudState } from './game/engine';
 import { InputController } from './game/input';
 import { LocalAuthService } from './services/authService';
+import { MultiplayerService, PeerLoadoutInfo } from './services/multiplayerService';
 import { LobbyController } from './ui/lobby';
 
 function mustGetEl<T extends HTMLElement>(id: string): T {
@@ -38,6 +45,7 @@ const btnClear = mustGetEl<HTMLButtonElement>('btn-clear');
 const btnDrop = mustGetEl<HTMLButtonElement>('btn-drop');
 const btnSmash = mustGetEl<HTMLButtonElement>('btn-smash');
 
+const hudAiNameEl = mustGetEl<HTMLSpanElement>('hud-ai-name');
 const hudPlayerNameEl = mustGetEl<HTMLSpanElement>('hud-player-name');
 const matchMetaPillEl = mustGetEl<HTMLSpanElement>('match-meta-pill');
 const playerScoreEl = mustGetEl<HTMLSpanElement>('player-score');
@@ -70,6 +78,7 @@ const btnLockLandscape = mustGetEl<HTMLButtonElement>('btn-lock-landscape');
 const btnDismissOrient = mustGetEl<HTMLButtonElement>('btn-dismiss-orient');
 
 const auth = new LocalAuthService();
+const multiplayer = new MultiplayerService();
 let lastSettledResult: MatchResultSummary | null = null;
 let engine: BadmintonEngine;
 let lobby: LobbyController;
@@ -89,10 +98,23 @@ const input = new InputController({
   },
 });
 
+function buildLocalPeerInfo(pointsToWin: number): PeerLoadoutInfo {
+  const profile = auth.getCurrentProfile();
+  const maxStamina = Math.round(computeEffectiveStats(profile).maxStamina);
+  return {
+    displayName: profile.displayName,
+    racketId: profile.equippedRacketId,
+    gear: { ...profile.equippedGear },
+    pointsToWin,
+    maxStamina,
+    currentStamina: Math.round(profile.currentStamina),
+  };
+}
+
 function syncEngineLoadout(profile: UserProfile): void {
   const racket = getRacketById(profile.equippedRacketId);
   const stats = computeEffectiveStats(profile);
-  engine.applyPlayerLoadout(racket, profile.equippedGear, stats);
+  engine.applyPlayerLoadout(racket, profile.equippedGear, stats, profile.currentStamina);
   hudPlayerNameEl.textContent = profile.displayName.toUpperCase();
 }
 
@@ -122,6 +144,7 @@ function renderHud(state: HudState): void {
     return;
   }
 
+  hudAiNameEl.textContent = state.opponentName.toUpperCase();
   playerScoreEl.textContent = `${state.playerScore}`;
   aiScoreEl.textContent = `${state.aiScore}`;
 
@@ -133,10 +156,11 @@ function renderHud(state: HudState): void {
       ? 'TAP LUYEN'
       : state.server === 'player'
         ? 'GIAO: BAN'
-        : 'GIAO: AI';
+        : `GIAO: ${state.opponentName.toUpperCase()}`;
 
-  matchMetaPillEl.textContent =
-    state.mode === 'practice'
+  matchMetaPillEl.textContent = state.isMultiplayer
+    ? `PHONG ${state.roomCode} (${state.pointsToWin}D)`
+    : state.mode === 'practice'
       ? 'MIEN PHI'
       : `${state.tierName} (${state.pointsToWin}D)`;
 
@@ -177,20 +201,33 @@ function renderHud(state: HudState): void {
     if (res && res.mode === 'match') {
       matchRewardBox.classList.remove('is-hidden', 'is-win', 'is-loss');
       matchRewardBox.classList.add(res.playerWon ? 'is-win' : 'is-loss');
-      const deltaText = res.playerWon
-        ? `+${res.rewardCoins.toLocaleString('en-US')} XU (LAI +${res.netCoins.toLocaleString('en-US')} XU)`
-        : `-${res.entryFee.toLocaleString('en-US')} XU TIEN CUOC`;
-      const curCoins = auth.getCurrentProfile().coins;
-      matchRewardBox.innerHTML = `
-        <span>HANG PHONG: <strong>${res.tierName ?? 'THI DAU'}</strong></span>
-        <span class="match-reward-delta">${deltaText}</span>
-        <span>SO DU HIEN TAI: <strong>${curCoins.toLocaleString('en-US')} XU</strong></span>
-      `;
-      btnRematch.disabled = curCoins < res.entryFee;
-      btnRematch.textContent =
-        curCoins < res.entryFee
-          ? 'KHONG DU XU DAU LAI'
-          : `DAU LAI (CUOC ${res.entryFee.toLocaleString('en-US')} XU)`;
+      const curProfile = auth.getCurrentProfile();
+      const maxTL = Math.round(computeEffectiveStats(curProfile).maxStamina);
+
+      if (res.isMultiplayer) {
+        matchRewardBox.innerHTML = `
+          <span>SOLO BAN BE: <strong>${res.opponentName ?? 'BAN BE'}</strong></span>
+          <span class="match-reward-delta">THE LUC CON LAI: ${curProfile.currentStamina}/${maxTL} TL</span>
+          <span>SO DU HIEN TAI: <strong>${curProfile.coins.toLocaleString('en-US')} XU</strong></span>
+        `;
+        btnRematch.disabled = !multiplayer.isConnected();
+        btnRematch.textContent =
+          multiplayer.getState().role === 'host' ? 'DAU LAI VOI BAN BE' : 'YEU CAU DAU LAI';
+      } else {
+        const deltaText = res.playerWon
+          ? `+${res.rewardCoins.toLocaleString('en-US')} XU (LAI +${res.netCoins.toLocaleString('en-US')} XU)`
+          : `-${res.entryFee.toLocaleString('en-US')} XU TIEN CUOC`;
+        matchRewardBox.innerHTML = `
+          <span>HANG PHONG: <strong>${res.tierName ?? 'THI DAU'}</strong></span>
+          <span class="match-reward-delta">${deltaText}</span>
+          <span>THE LUC CON: <strong>${curProfile.currentStamina}/${maxTL} TL</strong> | SO DU: <strong>${curProfile.coins.toLocaleString('en-US')} XU</strong></span>
+        `;
+        btnRematch.disabled = curProfile.coins < res.entryFee;
+        btnRematch.textContent =
+          curProfile.coins < res.entryFee
+            ? 'KHONG DU XU DAU LAI'
+            : `DAU LAI (CUOC ${res.entryFee.toLocaleString('en-US')} XU)`;
+      }
     } else {
       matchRewardBox.classList.add('is-hidden');
       btnRematch.disabled = false;
@@ -198,9 +235,10 @@ function renderHud(state: HudState): void {
     }
   } else if (state.paused) {
     matchOverlayTitle.textContent = 'TAM DUNG';
-    matchOverlaySubtitle.textContent =
-      state.mode === 'match' && state.entryFee > 0
-        ? 'ROI SANH GIUA TRAN SE KHONG HOAN TIEN CUOC'
+    matchOverlaySubtitle.textContent = state.isMultiplayer
+      ? 'TRAN SOLO DANG DIEN RA TRUC TUYEN'
+      : state.mode === 'match' && state.entryFee > 0
+        ? 'ROI SANH GIUA TRAN SE KHONG HOAN TIEN CUOC VA VAN GIU HAO MON THE LUC'
         : 'CHON TIEP TUC HOAC VE SANH CHINH';
     matchRewardBox.classList.add('is-hidden');
   }
@@ -211,6 +249,7 @@ function handleMatchComplete(rawSummary: Omit<MatchResultSummary, 'netCoins'>): 
 }
 
 engine = new BadmintonEngine(viewportCanvas, input, renderHud, handleMatchComplete);
+engine.setPvpPacketSender((pkt) => multiplayer.send(pkt));
 
 function launchBetMatch(tier: MatchTier): void {
   const betRes = auth.placeMatchBet(tier.entryFee);
@@ -234,6 +273,7 @@ function launchBetMatch(tier: MatchTier): void {
     rewardCoins: tier.rewardCoins,
     practiceAiReturn: true,
     practiceFastStamina: false,
+    isMultiplayer: false,
   };
   engine.startMatch(config);
 }
@@ -253,26 +293,115 @@ function launchPracticeMatch(cfg: PracticeConfig): void {
     rewardCoins: 0,
     practiceAiReturn: cfg.aiReturnEnabled,
     practiceFastStamina: cfg.fastStaminaRegen,
+    isMultiplayer: false,
+  };
+  engine.startMatch(config);
+}
+
+function launchPvpMatch(pointsToWin: number): void {
+  const room = multiplayer.getState();
+  if (room.status !== 'connected' || !room.role) {
+    lobby.showToast('Chua ket noi voi ban be trong phong.', 'warn');
+    return;
+  }
+
+  lastSettledResult = null;
+  syncEngineLoadout(auth.getCurrentProfile());
+
+  if (room.peerInfo) {
+    const oppRacket = getRacketById(room.peerInfo.racketId);
+    engine.applyOpponentLoadout(oppRacket, room.peerInfo.gear);
+  }
+
+  lobby.setVisible(false);
+
+  const config: MatchStartConfig = {
+    mode: 'match',
+    difficulty: 'medium',
+    pointsToWin,
+    aiSpeedBoost: 1.0,
+    tierName: `SOLO ${room.roomCode}`,
+    entryFee: 0,
+    rewardCoins: 0,
+    practiceAiReturn: true,
+    practiceFastStamina: false,
+    isMultiplayer: true,
+    multiplayerRole: room.role,
+    roomCode: room.roomCode,
+    opponentName: room.peerInfo?.displayName ?? 'BAN BE',
   };
   engine.startMatch(config);
 }
 
 function returnToLobby(): void {
+  const activeCfg = engine.getActiveMatchConfig();
+  if (!lobby.isVisible() && activeCfg.mode === 'match' && !lastSettledResult) {
+    // Preserve fatigue even when leaving mid-match
+    auth.saveStamina(engine.getCurrentPersistentStamina());
+  }
   lastSettledResult = null;
   syncEngineLoadout(auth.getCurrentProfile());
   engine.enterLobby('lobby');
   lobby.setVisible(true);
 }
 
+multiplayer.onStateChange((snap) => {
+  lobby.syncRoomState(snap);
+});
+
+multiplayer.onPacket((pkt) => {
+  if (pkt.type === 'start_match') {
+    launchPvpMatch(pkt.pointsToWin);
+    return;
+  }
+  if (pkt.type === 'rematch_request') {
+    const room = multiplayer.getState();
+    if (room.role === 'host' && room.status === 'connected') {
+      multiplayer.send({ type: 'start_match', pointsToWin: room.pointsToWin, serverIsHost: true });
+      launchPvpMatch(room.pointsToWin);
+    }
+    return;
+  }
+  if (pkt.type === 'leave') {
+    if (!lobby.isVisible() && engine.getActiveMatchConfig().isMultiplayer) {
+      returnToLobby();
+      lobby.setTab('friends');
+      lobby.showToast('Ban be da roi khoi phong dau.', 'warn');
+    }
+    return;
+  }
+  engine.handleRemotePvpPacket(pkt);
+});
+
 lobby = new LobbyController({
   rootEl: lobbyLayer,
   authModalEl: authModal,
   toastEl: lobbyToast,
   auth,
+  multiplayer,
   isMuted: () => engine.isMuted(),
   onToggleMute: () => engine.toggleMute(),
   onStartBetMatch: (tier) => launchBetMatch(tier),
   onStartPractice: (cfg) => launchPracticeMatch(cfg),
+  onCreateFriendRoom: (pointsToWin) => {
+    multiplayer.createRoom(buildLocalPeerInfo(pointsToWin), pointsToWin);
+  },
+  onJoinFriendRoom: (code) => {
+    multiplayer.joinRoom(code, buildLocalPeerInfo(11));
+  },
+  onStartFriendMatch: () => {
+    const room = multiplayer.getState();
+    if (room.role !== 'host' || room.status !== 'connected') {
+      lobby.showToast('Cho ban be vao phong truoc khi bat dau.', 'warn');
+      return;
+    }
+    multiplayer.send({ type: 'start_match', pointsToWin: room.pointsToWin, serverIsHost: true });
+    launchPvpMatch(room.pointsToWin);
+  },
+  onLeaveFriendRoom: () => {
+    multiplayer.disconnect(true);
+    lobby.showToast('Da roi khoi phong solo.', 'warn');
+  },
   onShowcaseFocusChange: (focus) => engine.setShowcaseFocus(focus),
   onShowcaseRotate: (deltaRad) => engine.rotateShowcase(deltaRad),
   onPreviewLoadout: (racket, gear) => engine.previewPlayerEquipment(racket, gear),
@@ -314,8 +443,27 @@ btnLockLandscape.addEventListener('click', async () => {
   }
   orientationOverlay.classList.add('is-dismissed');
 });
+
 btnRematch.addEventListener('click', () => {
   const prev = engine.getActiveMatchConfig();
+  if (prev.isMultiplayer) {
+    const room = multiplayer.getState();
+    if (room.status !== 'connected') {
+      lobby.showToast('Khong con ket noi voi ban be.', 'warn');
+      returnToLobby();
+      return;
+    }
+    if (room.role === 'host') {
+      multiplayer.send({ type: 'start_match', pointsToWin: room.pointsToWin, serverIsHost: true });
+      launchPvpMatch(room.pointsToWin);
+    } else {
+      multiplayer.send({ type: 'rematch_request' });
+      btnRematch.disabled = true;
+      btnRematch.textContent = 'DA GUI YEU CAU...';
+    }
+    return;
+  }
+
   if (prev.mode === 'match' && prev.tierId) {
     const tier = getMatchTierById(prev.tierId);
     if (tier) {

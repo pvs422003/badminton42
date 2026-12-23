@@ -1,17 +1,17 @@
 import { MatchTier, PracticeConfig } from './types';
 
-export const STARTING_COINS = 2500;
-export const RELIEF_COINS_THRESHOLD = 200;
-export const RELIEF_COINS_AMOUNT = 500;
+export const STARTING_COINS = 600;
+export const RELIEF_COINS_THRESHOLD = 50;
+export const RELIEF_COINS_AMOUNT = 120;
 
 export const MATCH_TIERS: MatchTier[] = [
   {
     id: 'tier-friendly',
     name: 'GIAO HUU',
     subtitle: 'Khoi dong nhe nhang - AI De',
-    entryFee: 200,
-    rewardCoins: 400,
-    multiplierLabel: 'x2.0',
+    entryFee: 50,
+    rewardCoins: 95,
+    multiplierLabel: 'x1.9',
     difficulty: 'easy',
     pointsToWin: 7,
     aiSpeedBoost: 0.96,
@@ -21,9 +21,9 @@ export const MATCH_TIERS: MatchTier[] = [
     id: 'tier-club',
     name: 'PHONG TRAO',
     subtitle: 'Cau lac bo dia phuong - AI Vua',
-    entryFee: 500,
-    rewardCoins: 1050,
-    multiplierLabel: 'x2.1',
+    entryFee: 120,
+    rewardCoins: 230,
+    multiplierLabel: 'x1.92',
     difficulty: 'medium',
     pointsToWin: 11,
     aiSpeedBoost: 1.0,
@@ -33,9 +33,9 @@ export const MATCH_TIERS: MatchTier[] = [
     id: 'tier-city',
     name: 'THANH PHO',
     subtitle: 'Giai dau cap thanh pho - AI Vua+',
-    entryFee: 1500,
-    rewardCoins: 3300,
-    multiplierLabel: 'x2.2',
+    entryFee: 300,
+    rewardCoins: 585,
+    multiplierLabel: 'x1.95',
     difficulty: 'medium',
     pointsToWin: 15,
     aiSpeedBoost: 1.06,
@@ -45,9 +45,9 @@ export const MATCH_TIERS: MatchTier[] = [
     id: 'tier-national',
     name: 'QUOC GIA',
     subtitle: 'Dau truong chuyen nghiep - AI Kho',
-    entryFee: 4000,
-    rewardCoins: 9200,
-    multiplierLabel: 'x2.3',
+    entryFee: 750,
+    rewardCoins: 1500,
+    multiplierLabel: 'x2.0',
     difficulty: 'hard',
     pointsToWin: 21,
     aiSpeedBoost: 1.08,
@@ -57,9 +57,9 @@ export const MATCH_TIERS: MatchTier[] = [
     id: 'tier-legend',
     name: 'HUYEN THOAI',
     subtitle: 'Dinh cao the gioi - AI Sieu Kho',
-    entryFee: 10000,
-    rewardCoins: 25000,
-    multiplierLabel: 'x2.5',
+    entryFee: 1800,
+    rewardCoins: 3780,
+    multiplierLabel: 'x2.1',
     difficulty: 'hard',
     pointsToWin: 21,
     aiSpeedBoost: 1.16,

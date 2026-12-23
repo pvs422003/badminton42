@@ -1,3 +1,4 @@
+import { CONSUMABLE_CATALOG } from '../data/consumables';
 import { GEAR_SLOT_LABELS, getGearBySlot, getGearItemById } from '../data/gear';
 import {
   FRAME_SHAPE_LABELS,
@@ -408,6 +409,68 @@ export class ShopViewsController {
           this.previewGearId = id;
         }
       }
+    });
+  }
+
+  public renderConsumablesShop(container: HTMLElement, profile: UserProfile): void {
+    const eff = computeEffectiveStats(profile);
+    const maxTL = Math.round(eff.maxStamina);
+    const curTL = Math.min(maxTL, Math.round(profile.currentStamina));
+    const pct = Math.round((curTL / Math.max(1, maxTL)) * 100);
+    const isFull = curTL >= maxTL;
+    const toneClass = pct < 30 ? 'is-critical' : pct < 60 ? 'is-low' : '';
+
+    container.innerHTML = `
+      <div class="shop-section">
+        <div class="effective-summary-card">
+          <div class="consumable-stamina-head">
+            <span class="effective-summary-title">THE LUC HIEN TAI (GIU NGUYEN GIUA CAC TRAN)</span>
+            <strong class="consumable-tl-val">${curTL} / ${maxTL} TL (${pct}%)</strong>
+          </div>
+          <div class="stamina-track consumable-track">
+            <div class="stamina-fill ${toneClass}" style="width:${pct}%"></div>
+          </div>
+          <p class="shop-inspect-desc">
+            Moi cu Smash va thoi gian thi dau keo dai se hao mon the luc ben bi. Mua do an hoac nuoc uong de nap lai truoc khi danh tiep cac tran lien tiep.
+          </p>
+        </div>
+
+        <div class="shop-grid">
+          ${CONSUMABLE_CATALOG.map((item) => {
+            const canBuy = !isFull && profile.coins >= item.price;
+            const restoreLabel = item.fullRestore ? 'HOI 100% TL' : `+${item.staminaRestore} TL`;
+            const catLabel = item.category === 'drink' ? 'NUOC UONG' : 'DO AN';
+            return `
+              <div class="shop-card consumable-card">
+                <div class="shop-card-stripe" style="background:${item.accentColor}"></div>
+                <div class="consumable-card-top">
+                  <span class="shop-card-sub">${catLabel}</span>
+                  <span class="consumable-restore-badge">${restoreLabel}</span>
+                </div>
+                <div class="shop-card-title">${item.name}</div>
+                <p class="consumable-card-desc">${item.description}</p>
+                <button
+                  type="button"
+                  class="lobby-btn ${canBuy ? 'lobby-btn--secondary' : 'lobby-btn--ghost'} consumable-buy-btn"
+                  data-buy-consumable="${item.id}"
+                  ${canBuy ? '' : 'disabled'}
+                >
+                  ${isFull ? 'THE LUC DA DAY' : `MUA ${item.price.toLocaleString('en-US')} XU`}
+                </button>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+
+    container.querySelectorAll<HTMLButtonElement>('[data-buy-consumable]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.buyConsumable;
+        if (!id) return;
+        const res = this.auth.buyConsumable(id);
+        this.callbacks.onToast(res.message, res.ok ? 'good' : 'warn');
+      });
     });
   }
 }

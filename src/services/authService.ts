@@ -1,8 +1,10 @@
+import { getConsumableById } from '../data/consumables';
 import { DEFAULT_EQUIPPED_GEAR, GEAR_CATALOG, STARTER_OWNED_GEAR } from '../data/gear';
 import { RELIEF_COINS_AMOUNT, RELIEF_COINS_THRESHOLD, STARTING_COINS } from '../data/matches';
 import { RACKET_CATALOG, STARTER_RACKET_ID } from '../data/rackets';
 import { GearSlot, MatchResultSummary, UpgradeStatKey, UserProfile } from '../data/types';
-import { DEFAULT_UPGRADES, MAX_UPGRADE_LEVEL, getUpgradeCost } from '../data/upgrades';
+import { DEFAULT_UPGRADES, MAX_UPGRADE_LEVEL, computeEffectiveStats, getUpgradeCost } from '../data/upgrades';
+import { STAMINA } from '../game/constants';
 import { LocalStorageService, PersistedDatabase, StoragePort } from './storageService';
 
 export interface AuthActionResult {
@@ -22,6 +24,8 @@ export interface AuthServicePort {
   equipRacket(racketId: string): AuthActionResult;
   buyGear(gearId: string): AuthActionResult;
   equipGear(gearId: string): AuthActionResult;
+  buyConsumable(itemId: string): AuthActionResult;
+  saveStamina(stamina: number): void;
   upgradeStat(stat: UpgradeStatKey): AuthActionResult;
   placeMatchBet(entryFee: number): AuthActionResult;
   settleMatchResult(result: Omit<MatchResultSummary, 'netCoins'>): MatchResultSummary;
@@ -160,6 +164,7 @@ function createFreshProfile(
     displayName,
     isGuest,
     coins: STARTING_COINS,
+    currentStamina: STAMINA.MAX,
     record: {
       wins: 0,
       losses: 0,
@@ -405,6 +410,41 @@ export class LocalAuthService implements AuthServicePort {
     return { ok: true, message: `Da trang bi ${item.name}.`, profile: saved };
   }
 
+  public buyConsumable(itemId: string): AuthActionResult {
+    const item = getConsumableById(itemId);
+    if (!item) {
+      return { ok: false, message: 'Khong tim thay do an / nuoc uong.' };
+    }
+    const profile = this.getMutableActiveProfile();
+    const maxStamina = computeEffectiveStats(profile).maxStamina;
+    if (profile.currentStamina >= maxStamina) {
+      return { ok: false, message: 'The luc cua ban dang day 100%.' };
+    }
+    if (profile.coins < item.price) {
+      return { ok: false, message: 'Khong du xu de mua vat pham hoi luc.' };
+    }
+
+    profile.coins = Math.max(0, profile.coins - item.price);
+    const before = profile.currentStamina;
+    profile.currentStamina = item.fullRestore
+      ? maxStamina
+      : Math.min(maxStamina, Math.round(profile.currentStamina + item.staminaRestore));
+    const gained = profile.currentStamina - before;
+    const saved = this.commitAndNotify();
+    return {
+      ok: true,
+      message: `Da dung ${item.name}: +${gained} TL (${profile.currentStamina}/${maxStamina}).`,
+      profile: saved,
+    };
+  }
+
+  public saveStamina(stamina: number): void {
+    const profile = this.getMutableActiveProfile();
+    const maxStamina = computeEffectiveStats(profile).maxStamina;
+    profile.currentStamina = Math.max(8, Math.min(maxStamina, Math.round(stamina)));
+    this.commitAndNotify();
+  }
+
   public upgradeStat(stat: UpgradeStatKey): AuthActionResult {
     const profile = this.getMutableActiveProfile();
     const curLv = profile.upgrades[stat];
@@ -418,6 +458,10 @@ export class LocalAuthService implements AuthServicePort {
 
     profile.coins = Math.max(0, profile.coins - cost);
     profile.upgrades[stat] = curLv + 1;
+    if (stat === 'stamina') {
+      const nextMax = computeEffectiveStats(profile).maxStamina;
+      profile.currentStamina = Math.min(nextMax, profile.currentStamina + 6);
+    }
     const saved = this.commitAndNotify();
     return { ok: true, message: `Da nang cap len Cap ${curLv + 1}.`, profile: saved };
   }
@@ -437,9 +481,11 @@ export class LocalAuthService implements AuthServicePort {
 
   public settleMatchResult(result: Omit<MatchResultSummary, 'netCoins'>): MatchResultSummary {
     const profile = this.getMutableActiveProfile();
+    const maxStamina = computeEffectiveStats(profile).maxStamina;
     let netCoins = 0;
 
     if (result.mode === 'match') {
+      profile.currentStamina = Math.max(8, Math.min(maxStamina, Math.round(result.endingStamina)));
       profile.record.totalMatches += 1;
       if (result.playerWon) {
         profile.record.wins += 1;

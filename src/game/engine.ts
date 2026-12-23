@@ -39,6 +39,7 @@ import {
 import { CourtArena } from './court';
 import { EffectsManager } from './effects';
 import { InputController, ReleasedShotCommand, ShotButtonType } from './input';
+import { PvpPacket } from '../services/multiplayerService';
 import {
   ShuttleState,
   createShuttleState,
@@ -58,8 +59,12 @@ export interface HudState {
   pointsToWin: number;
   playerStamina: number;
   playerMaxStamina: number;
+  playerFatigueCap: number;
   aiStamina: number;
   aiMaxStamina: number;
+  opponentName: string;
+  isMultiplayer: boolean;
+  roomCode: string;
   server: Side;
   mode: GameMode;
   difficulty: AIDifficulty;
@@ -119,12 +124,27 @@ export class BadmintonEngine {
   private readonly input: InputController;
   private readonly onHudUpdate: (state: HudState) => void;
   private readonly onMatchComplete?: (summary: Omit<MatchResultSummary, 'netCoins'>) => void;
+  private onSendPvpPacket?: (pkt: PvpPacket) => void;
 
   private readonly player: AthleteRuntime;
   private readonly opponent: AthleteRuntime;
   private readonly shuttle: ShuttleState;
 
   private playerStats: EffectivePlayerStats;
+  private playerStoredStamina: number = STAMINA.MAX;
+  private matchFatigueCap: number = STAMINA.MAX;
+  private matchStaminaFloor = 12;
+
+  private remoteTargetX = 0;
+  private remoteTargetZ: number = PLAYER_PARAMS.HOME_Z_AI;
+  private remoteTargetVx = 0;
+  private remoteTargetVz = 0;
+  private remoteJumpHeight = 0;
+  private remoteJumpVy = 0;
+  private remoteAnimState: AthleteAnimState = 'idle';
+  private remoteForehand = true;
+  private remoteChargeRatio = 0;
+  private pvpPoseAccum = 0;
   private activeMatchConfig: MatchStartConfig = {
     mode: 'match',
     difficulty: 'medium',
@@ -305,13 +325,143 @@ export class BadmintonEngine {
   public applyPlayerLoadout(
     racket: RacketSpec,
     gear: EquippedGear,
-    stats: EffectivePlayerStats
+    stats: EffectivePlayerStats,
+    storedStamina?: number
   ): void {
     this.playerStats = { ...stats };
     this.player.maxStamina = stats.maxStamina;
+    if (storedStamina !== undefined) {
+      this.playerStoredStamina = Math.max(8, Math.min(stats.maxStamina, storedStamina));
+    } else {
+      this.playerStoredStamina = Math.min(this.playerStoredStamina, stats.maxStamina);
+    }
     this.player.stamina = Math.min(this.player.stamina, stats.maxStamina);
     this.input.setChargeSpeedMultiplier(stats.chargeSpeedMult);
     this.player.adapter.applyEquipment(racket, gear);
+  }
+
+  public applyOpponentLoadout(racket: RacketSpec, gear: EquippedGear): void {
+    this.opponent.adapter.applyEquipment(racket, gear);
+  }
+
+  public setPvpPacketSender(sender: ((pkt: PvpPacket) => void) | undefined): void {
+    this.onSendPvpPacket = sender;
+  }
+
+  public getCurrentPersistentStamina(): number {
+    return Math.round(Math.max(8, Math.min(this.player.maxStamina, this.matchFatigueCap)));
+  }
+
+  public handleRemotePvpPacket(pkt: PvpPacket): void {
+    if (!this.activeMatchConfig.isMultiplayer) {
+      return;
+    }
+
+    if (pkt.type === 'pose') {
+      // Mirror opponent coordinates across net (x -> -x, z -> -z)
+      this.remoteTargetX = -pkt.x;
+      this.remoteTargetZ = -pkt.z;
+      this.remoteTargetVx = -pkt.vx;
+      this.remoteTargetVz = -pkt.vz;
+      this.remoteJumpHeight = pkt.jumpHeight;
+      this.remoteJumpVy = pkt.jumpVy;
+      this.remoteAnimState = pkt.animState;
+      this.remoteForehand = pkt.forehand;
+      this.remoteChargeRatio = pkt.chargeRatio;
+      this.opponent.stamina = pkt.stamina;
+      this.opponent.maxStamina = Math.max(STAMINA.MAX, pkt.maxStamina);
+      return;
+    }
+
+    if (pkt.type === 'shot') {
+      const mirroredX = -pkt.x;
+      const mirroredZ = -pkt.z;
+      const mirroredVx = -pkt.vx;
+      const mirroredVz = -pkt.vz;
+      const speed = Math.hypot(mirroredVx, pkt.vy, mirroredVz);
+
+      this.shuttle.x = mirroredX;
+      this.shuttle.y = pkt.y;
+      this.shuttle.z = mirroredZ;
+
+      const syntheticSolved: ShotSolveResult = {
+        vx: mirroredVx,
+        vy: pkt.vy,
+        vz: mirroredVz,
+        speed,
+        speedKmh: pkt.speedKmh,
+        launchAngle: Math.atan2(pkt.vy, Math.hypot(mirroredVx, mirroredVz)),
+        actualTargetX: 0,
+        actualTargetZ: 0,
+        landTime: 0.8,
+        netBlocked: false,
+        netHitX: 0,
+        netHitY: 0,
+        netClearance: 0.2,
+        dispersionRadius: 0.15,
+        path: [],
+      };
+
+      this.launchShuttle(this.opponent, syntheticSolved, pkt.shotType, pkt.isJumpSmash, pkt.timing, false);
+      if (this.phase === 'serve_ready') {
+        this.phase = 'rally';
+        this.bannerTitle = '';
+        this.bannerSubtitle = '';
+      }
+      return;
+    }
+
+    if (pkt.type === 'point_sync' && this.activeMatchConfig.multiplayerRole === 'guest') {
+      this.playerScore = pkt.guestScore;
+      this.aiScore = pkt.hostScore;
+      this.server = pkt.serverIsHost ? 'ai' : 'player';
+      this.shuttle.active = false;
+      this.homeLandingActive = false;
+
+      const regenBetween = STAMINA.REGEN_BETWEEN_POINTS * this.playerStats.staminaRegenMult;
+      this.player.stamina = Math.min(this.matchFatigueCap, this.player.stamina + regenBetween);
+
+      const playerWonPoint = !pkt.winnerIsHost;
+      this.bannerTitle = playerWonPoint ? 'BAN GHI DIEM' : `${this.activeMatchConfig.opponentName ?? 'BAN BE'} GHI DIEM`;
+      this.bannerSubtitle = pkt.reason;
+      this.audio.playPointTone(playerWonPoint);
+
+      if (pkt.matchOver) {
+        const playerWon = this.playerScore > this.aiScore;
+        this.phase = 'match_over';
+        this.input.setEnabled(false);
+        this.input.reset();
+        this.bannerTitle = playerWon ? 'CHIEN THANG' : 'THUA CUOC';
+        this.bannerSubtitle = `${this.playerScore} - ${this.aiScore}`;
+        this.emitHud();
+        this.onMatchComplete?.({
+          mode: this.mode,
+          playerWon,
+          playerScore: this.playerScore,
+          aiScore: this.aiScore,
+          tierId: this.activeMatchConfig.tierId,
+          tierName: this.activeMatchConfig.tierName,
+          entryFee: this.activeMatchConfig.entryFee,
+          rewardCoins: this.activeMatchConfig.rewardCoins,
+          endingStamina: this.getCurrentPersistentStamina(),
+          isMultiplayer: true,
+          opponentName: this.activeMatchConfig.opponentName,
+        });
+      } else {
+        this.phase = 'point_over';
+        this.phaseTimer = MATCH_RULES.POINT_RESET_DELAY + 0.5;
+      }
+      this.emitHud();
+      return;
+    }
+
+    if (pkt.type === 'serve_sync' && this.activeMatchConfig.multiplayerRole === 'guest') {
+      this.playerScore = pkt.guestScore;
+      this.aiScore = pkt.hostScore;
+      this.server = pkt.serverIsHost ? 'ai' : 'player';
+      this.setupServePositions();
+      this.emitHud();
+    }
   }
 
   public previewPlayerEquipment(racket: RacketSpec, gear: EquippedGear): void {
@@ -386,12 +536,34 @@ export class BadmintonEngine {
     this.ai.setDifficulty(config.difficulty);
     this.playerScore = 0;
     this.aiScore = 0;
-    this.server = 'player';
+    this.server = config.isMultiplayer && config.multiplayerRole === 'guest' ? 'ai' : 'player';
     this.player.maxStamina = this.playerStats.maxStamina;
-    this.player.stamina = this.playerStats.maxStamina;
+
+    if (config.mode === 'practice') {
+      this.player.stamina = this.playerStats.maxStamina;
+      this.matchFatigueCap = this.playerStats.maxStamina;
+      this.matchStaminaFloor = 12;
+    } else {
+      const startTL = Math.max(8, Math.min(this.playerStats.maxStamina, this.playerStoredStamina));
+      this.player.stamina = startTL;
+      this.matchFatigueCap = startTL;
+      // Guarantee a single match can NEVER drain stamina down to 0
+      const maxSingleMatchLoss = Math.round(this.playerStats.maxStamina * 0.42);
+      this.matchStaminaFloor =
+        startTL > 14 ? Math.max(12, startTL - maxSingleMatchLoss) : Math.max(8, startTL - 4);
+    }
+
     this.opponent.maxStamina = STAMINA.MAX;
     this.opponent.stamina = STAMINA.MAX;
     this.opponent.adapter.root.visible = true;
+    this.remoteTargetX = 0;
+    this.remoteTargetZ = PLAYER_PARAMS.HOME_Z_AI;
+    this.remoteTargetVx = 0;
+    this.remoteTargetVz = 0;
+    this.remoteJumpHeight = 0;
+    this.remoteAnimState = 'idle';
+    this.pvpPoseAccum = 0;
+
     this.paused = false;
     this.bannerTitle = '';
     this.bannerSubtitle = '';
@@ -507,7 +679,10 @@ export class BadmintonEngine {
     this.shuttle.dirY = 0.2;
     this.shuttle.dirZ = this.server === 'player' ? -1 : 1;
 
-    this.bannerTitle = this.server === 'player' ? 'LUOT BAN GIAO CAU' : 'AI CHUAN BI GIAO';
+    const oppLabel = this.activeMatchConfig.isMultiplayer
+      ? (this.activeMatchConfig.opponentName ?? 'BAN BE')
+      : 'AI';
+    this.bannerTitle = this.server === 'player' ? 'LUOT BAN GIAO CAU' : `${oppLabel} CHUAN BI GIAO`;
     this.bannerSubtitle = this.server === 'player' ? 'GIU VA KEO NUT DANH DE GIAO' : '';
   }
 
@@ -656,11 +831,25 @@ export class BadmintonEngine {
     if (this.phase === 'point_over') {
       this.phaseTimer -= dt;
       this.updateJumpPhysics(this.player, dt);
-      this.updateJumpPhysics(this.opponent, dt);
+      if (this.activeMatchConfig.isMultiplayer) {
+        this.updateRemoteOpponent(dt);
+      } else {
+        this.updateJumpPhysics(this.opponent, dt);
+      }
       this.updateAthleteVisual(this.player, dt);
       this.updateAthleteVisual(this.opponent, dt);
       if (this.phaseTimer <= 0) {
-        this.setupServePositions();
+        if (!this.activeMatchConfig.isMultiplayer || this.activeMatchConfig.multiplayerRole === 'host') {
+          this.setupServePositions();
+          if (this.activeMatchConfig.isMultiplayer) {
+            this.onSendPvpPacket?.({
+              type: 'serve_sync',
+              serverIsHost: this.server === 'player',
+              hostScore: this.playerScore,
+              guestScore: this.aiScore,
+            });
+          }
+        }
       }
       return;
     }
@@ -682,7 +871,12 @@ export class BadmintonEngine {
 
     if (this.phase === 'serve_ready') {
       this.updateJumpPhysics(this.player, dt);
-      this.updateJumpPhysics(this.opponent, dt);
+      if (this.activeMatchConfig.isMultiplayer) {
+        this.updateRemoteOpponent(dt);
+        this.maybeBroadcastPvpPose(dt, snap);
+      } else {
+        this.updateJumpPhysics(this.opponent, dt);
+      }
       this.updateServeReady(dt, snap);
       this.input.setJumpButtonUI(true, false, 0);
       this.updateAthleteVisual(this.player, dt);
@@ -694,9 +888,16 @@ export class BadmintonEngine {
       this.tryPlayerJump();
     }
 
-    this.updateJumpPhysics(this.player, dt);
-    this.updateJumpPhysics(this.opponent, dt);
+    // Gradual match-duration stamina wear during active rally (never drops below matchStaminaFloor)
+    if (this.mode === 'match') {
+      const durationDrain = 0.055 * this.playerStats.staminaCostMult * dt;
+      this.matchFatigueCap = Math.max(this.matchStaminaFloor, this.matchFatigueCap - durationDrain);
+      if (this.player.stamina > this.matchFatigueCap) {
+        this.player.stamina = this.matchFatigueCap;
+      }
+    }
 
+    this.updateJumpPhysics(this.player, dt);
     this.moveAthlete(this.player, snap.moveX, snap.moveZ, dt, true);
     this.updateAimPreview(snap);
 
@@ -704,28 +905,34 @@ export class BadmintonEngine {
     const cdRatio = Math.min(1, this.player.jumpLandCooldown / PLAYER_PARAMS.JUMP_LAND_COOLDOWN);
     this.input.setJumpButtonUI(jumpLocked, this.player.isAirborne, cdRatio);
 
-    const aiDecision = this.ai.update(
-      dt,
-      this.shuttle,
-      this.shotSequenceId,
-      this.opponent.x,
-      this.opponent.z,
-      this.opponent.stamina,
-      this.player.x,
-      this.player.z,
-      this.mode === 'practice',
-      this.mode === 'practice' ? this.activeMatchConfig.practiceAiReturn : true
-    );
-    this.moveAthlete(this.opponent, aiDecision.moveX, aiDecision.moveZ, dt, false);
+    if (this.activeMatchConfig.isMultiplayer) {
+      this.updateRemoteOpponent(dt);
+      this.maybeBroadcastPvpPose(dt, snap);
+    } else {
+      this.updateJumpPhysics(this.opponent, dt);
+      const aiDecision = this.ai.update(
+        dt,
+        this.shuttle,
+        this.shotSequenceId,
+        this.opponent.x,
+        this.opponent.z,
+        this.opponent.stamina,
+        this.player.x,
+        this.player.z,
+        this.mode === 'practice',
+        this.mode === 'practice' ? this.activeMatchConfig.practiceAiReturn : true
+      );
+      this.moveAthlete(this.opponent, aiDecision.moveX, aiDecision.moveZ, dt, false);
+
+      if (aiDecision.shouldHit && this.shuttle.active && this.shuttle.lastHitter === 'player') {
+        this.executeAIShot(aiDecision);
+      }
+    }
 
     if (this.bufferedShot) {
       if (this.tryExecutePlayerRallyShot(this.bufferedShot.command)) {
         this.bufferedShot = null;
       }
-    }
-
-    if (aiDecision.shouldHit && this.shuttle.active && this.shuttle.lastHitter === 'player') {
-      this.executeAIShot(aiDecision);
     }
 
     this.accumulator += dt;
@@ -757,7 +964,13 @@ export class BadmintonEngine {
     }
 
     const cost = STAMINA.JUMP_COST * this.playerStats.staminaCostMult;
-    this.player.stamina = Math.max(0, this.player.stamina - cost);
+    this.player.stamina = Math.max(this.matchStaminaFloor, this.player.stamina - cost);
+    if (this.mode === 'match') {
+      this.matchFatigueCap = Math.max(
+        this.matchStaminaFloor,
+        this.matchFatigueCap - 0.55 * this.playerStats.staminaCostMult
+      );
+    }
     this.player.isAirborne = true;
     this.player.jumpHeight = 0.015;
     this.player.jumpVy = this.playerStats.jumpVelocity;
@@ -901,6 +1114,13 @@ export class BadmintonEngine {
       }
     } else {
       this.moveAthlete(this.player, snap.moveX, snap.moveZ, dt, true);
+      if (this.activeMatchConfig.isMultiplayer) {
+        // Wait for remote friend to serve
+        this.shuttle.x = this.opponent.x + 0.16;
+        this.shuttle.y = 1.12;
+        this.shuttle.z = this.opponent.z + 0.32;
+        return;
+      }
       this.phaseTimer -= dt;
       if (this.phaseTimer <= 0) {
         const box = getServiceBoxBounds('ai', this.aiScore);
@@ -1173,7 +1393,10 @@ export class BadmintonEngine {
 
     if (this.shuttle.z < 2.2 && stretchRatio > 0.65 && !airborne) {
       this.player.animState = 'lunge';
-      this.player.stamina = Math.max(0, this.player.stamina - STAMINA.LUNGE_COST * this.playerStats.staminaCostMult);
+      this.player.stamina = Math.max(
+        this.matchStaminaFloor,
+        this.player.stamina - STAMINA.LUNGE_COST * this.playerStats.staminaCostMult
+      );
     }
 
     this.spendShotStamina(this.player, effectiveShot, cmd.powerRatio, isJumpSmash, true);
@@ -1274,8 +1497,23 @@ export class BadmintonEngine {
     }
     if (isPlayer) {
       cost *= this.playerStats.staminaCostMult;
+      const floor = this.mode === 'match' ? this.matchStaminaFloor : 0;
+      athlete.stamina = Math.max(floor, athlete.stamina - cost);
+      if (this.mode === 'match') {
+        const fatigueWear =
+          shotType === 'smash'
+            ? (isJumpSmash ? 2.1 : 1.5) * this.playerStats.staminaCostMult
+            : shotType === 'clear' || shotType === 'drive'
+              ? 0.45 * this.playerStats.staminaCostMult
+              : 0.2 * this.playerStats.staminaCostMult;
+        this.matchFatigueCap = Math.max(this.matchStaminaFloor, this.matchFatigueCap - fatigueWear);
+        if (athlete.stamina > this.matchFatigueCap) {
+          athlete.stamina = this.matchFatigueCap;
+        }
+      }
+    } else {
+      athlete.stamina = Math.max(0, athlete.stamina - cost);
     }
-    athlete.stamina = Math.max(0, athlete.stamina - cost);
   }
 
   private launchShuttle(
@@ -1283,7 +1521,8 @@ export class BadmintonEngine {
     solved: ShotSolveResult,
     shotType: ShotType,
     isJumpSmash: boolean,
-    timing: TimingGrade
+    timing: TimingGrade,
+    broadcastPvp = true
   ): void {
     this.shuttle.vx = solved.vx;
     this.shuttle.vy = solved.vy;
@@ -1328,7 +1567,59 @@ export class BadmintonEngine {
       this.refreshHomeLandingPrediction();
     } else {
       this.homeLandingActive = false;
+      if (broadcastPvp && this.activeMatchConfig.isMultiplayer) {
+        this.onSendPvpPacket?.({
+          type: 'shot',
+          x: this.shuttle.x,
+          y: this.shuttle.y,
+          z: this.shuttle.z,
+          vx: solved.vx,
+          vy: solved.vy,
+          vz: solved.vz,
+          shotType,
+          isJumpSmash,
+          timing,
+          speedKmh: solved.speedKmh,
+        });
+      }
     }
+  }
+
+  private updateRemoteOpponent(dt: number): void {
+    const smooth = Math.min(1, dt * 16);
+    this.opponent.x = THREE.MathUtils.lerp(this.opponent.x, this.remoteTargetX, smooth);
+    this.opponent.z = THREE.MathUtils.lerp(this.opponent.z, this.remoteTargetZ, smooth);
+    this.opponent.vx = this.remoteTargetVx;
+    this.opponent.vz = this.remoteTargetVz;
+    this.opponent.jumpHeight = THREE.MathUtils.lerp(this.opponent.jumpHeight, this.remoteJumpHeight, smooth);
+    this.opponent.jumpVy = this.remoteJumpVy;
+    this.opponent.isAirborne = this.opponent.jumpHeight > 0.04;
+    if (this.opponent.swingLockTimer <= 0) {
+      this.opponent.animState = this.remoteAnimState;
+      this.opponent.forehand = this.remoteForehand;
+    }
+  }
+
+  private maybeBroadcastPvpPose(dt: number, snap: ReturnType<InputController['getSnapshot']>): void {
+    this.pvpPoseAccum += dt;
+    if (this.pvpPoseAccum < 0.04) {
+      return;
+    }
+    this.pvpPoseAccum = 0;
+    this.onSendPvpPacket?.({
+      type: 'pose',
+      x: this.player.x,
+      z: this.player.z,
+      vx: this.player.vx,
+      vz: this.player.vz,
+      jumpHeight: this.player.jumpHeight,
+      jumpVy: this.player.jumpVy,
+      stamina: Math.round(this.player.stamina),
+      maxStamina: Math.round(this.player.maxStamina),
+      animState: this.player.animState,
+      forehand: this.player.forehand,
+      chargeRatio: snap.charge?.powerRatio ?? 0,
+    });
   }
 
   private refreshHomeLandingPrediction(): void {
@@ -1365,6 +1656,10 @@ export class BadmintonEngine {
     if (stepRes.hitFloor) {
       this.audio.playFloorBounce();
       this.homeLandingActive = false;
+      if (this.activeMatchConfig.isMultiplayer && this.activeMatchConfig.multiplayerRole === 'guest') {
+        // Guest waits for authoritative Host point_sync packet
+        return;
+      }
       this.resolveRallyPoint();
     }
   }
@@ -1400,7 +1695,8 @@ export class BadmintonEngine {
     }
 
     const regenBetween = STAMINA.REGEN_BETWEEN_POINTS * this.playerStats.staminaRegenMult;
-    this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + regenBetween);
+    const playerCap = this.mode === 'match' ? this.matchFatigueCap : this.player.maxStamina;
+    this.player.stamina = Math.min(playerCap, this.player.stamina + regenBetween);
     this.opponent.stamina = Math.min(this.opponent.maxStamina, this.opponent.stamina + STAMINA.REGEN_BETWEEN_POINTS);
 
     if (this.mode === 'practice') {
@@ -1416,6 +1712,10 @@ export class BadmintonEngine {
       return;
     }
 
+    const oppLabel = this.activeMatchConfig.isMultiplayer
+      ? (this.activeMatchConfig.opponentName ?? 'BAN BE')
+      : 'AI';
+
     if (winner === 'player') {
       this.playerScore++;
       this.server = 'player';
@@ -1423,7 +1723,7 @@ export class BadmintonEngine {
     } else {
       this.aiScore++;
       this.server = 'ai';
-      this.bannerTitle = 'AI GHI DIEM';
+      this.bannerTitle = `${oppLabel} GHI DIEM`;
     }
     this.bannerSubtitle = reason;
     this.audio.playPointTone(winner === 'player');
@@ -1439,7 +1739,21 @@ export class BadmintonEngine {
       (this.aiScore >= targetPoints && this.aiScore - this.playerScore >= MATCH_RULES.WIN_BY) ||
       this.aiScore >= maxCap;
 
-    if (playerWon || aiWon) {
+    const matchOver = playerWon || aiWon;
+
+    if (this.activeMatchConfig.isMultiplayer && this.activeMatchConfig.multiplayerRole === 'host') {
+      this.onSendPvpPacket?.({
+        type: 'point_sync',
+        hostScore: this.playerScore,
+        guestScore: this.aiScore,
+        serverIsHost: this.server === 'player',
+        reason,
+        winnerIsHost: winner === 'player',
+        matchOver,
+      });
+    }
+
+    if (matchOver) {
       this.phase = 'match_over';
       this.input.setEnabled(false);
       this.input.reset();
@@ -1455,6 +1769,9 @@ export class BadmintonEngine {
         tierName: this.activeMatchConfig.tierName,
         entryFee: this.activeMatchConfig.entryFee,
         rewardCoins: this.activeMatchConfig.rewardCoins,
+        endingStamina: this.getCurrentPersistentStamina(),
+        isMultiplayer: this.activeMatchConfig.isMultiplayer,
+        opponentName: this.activeMatchConfig.opponentName,
       });
     } else {
       this.phase = 'point_over';
@@ -1520,17 +1837,20 @@ export class BadmintonEngine {
       : 1.0;
     const drainMult = isPlayer ? this.playerStats.staminaCostMult : 1.0;
 
+    const regenCap = isPlayer && this.mode === 'match' ? this.matchFatigueCap : athlete.maxStamina;
+    const staminaFloor = isPlayer && this.mode === 'match' ? this.matchStaminaFloor : 0;
+
     if (!athlete.isAirborne && speed > maxSpeed * 0.72) {
       const sprintDrain = STAMINA.SPRINT_DRAIN_PER_SEC * drainMult;
       if (isPlayer && this.mode === 'practice' && this.activeMatchConfig.practiceFastStamina) {
-        athlete.stamina = Math.min(athlete.maxStamina, athlete.stamina + STAMINA.REGEN_WALK_PER_SEC * regenMult * dt);
+        athlete.stamina = Math.min(regenCap, athlete.stamina + STAMINA.REGEN_WALK_PER_SEC * regenMult * dt);
       } else {
-        athlete.stamina = Math.max(0, athlete.stamina - sprintDrain * dt);
+        athlete.stamina = Math.max(staminaFloor, athlete.stamina - sprintDrain * dt);
       }
     } else if (speed < 0.4) {
-      athlete.stamina = Math.min(athlete.maxStamina, athlete.stamina + STAMINA.REGEN_IDLE_PER_SEC * regenMult * dt);
+      athlete.stamina = Math.min(regenCap, athlete.stamina + STAMINA.REGEN_IDLE_PER_SEC * regenMult * dt);
     } else {
-      athlete.stamina = Math.min(athlete.maxStamina, athlete.stamina + STAMINA.REGEN_WALK_PER_SEC * regenMult * dt);
+      athlete.stamina = Math.min(regenCap, athlete.stamina + STAMINA.REGEN_WALK_PER_SEC * regenMult * dt);
     }
   }
 
@@ -1561,6 +1881,12 @@ export class BadmintonEngine {
     }
 
     const snap = athlete.side === 'player' ? this.input.getSnapshot() : null;
+    const chargeRatio =
+      athlete.side === 'player'
+        ? (snap?.charge?.powerRatio ?? 0)
+        : this.activeMatchConfig.isMultiplayer
+          ? this.remoteChargeRatio
+          : 0;
     this.shuttleLookTemp.set(this.shuttle.x, this.shuttle.y, this.shuttle.z);
     athlete.adapter.updateVisual(dt, {
       x: athlete.x,
@@ -1572,7 +1898,7 @@ export class BadmintonEngine {
       maxStamina: athlete.maxStamina,
       animState: athlete.animState,
       animTime: athlete.animTime,
-      chargeRatio: snap?.charge?.powerRatio ?? 0,
+      chargeRatio,
       forehand: athlete.forehand,
       contactTarget: athlete.contactTarget,
       lookTarget: this.phase === 'rally' || this.phase === 'serve_ready' ? this.shuttleLookTemp : null,
@@ -1621,8 +1947,14 @@ export class BadmintonEngine {
       pointsToWin: this.activeMatchConfig.pointsToWin,
       playerStamina: Math.round(this.player.stamina),
       playerMaxStamina: Math.round(this.player.maxStamina),
+      playerFatigueCap: Math.round(this.matchFatigueCap),
       aiStamina: Math.round(this.opponent.stamina),
       aiMaxStamina: Math.round(this.opponent.maxStamina),
+      opponentName: this.activeMatchConfig.isMultiplayer
+        ? (this.activeMatchConfig.opponentName ?? 'BAN BE')
+        : 'AI',
+      isMultiplayer: Boolean(this.activeMatchConfig.isMultiplayer),
+      roomCode: this.activeMatchConfig.roomCode ?? '',
       server: this.server,
       mode: this.mode,
       difficulty: this.ai.getDifficulty(),

@@ -1,7 +1,7 @@
 import { DEFAULT_EQUIPPED_GEAR, GEAR_CATALOG, STARTER_OWNED_GEAR } from '../data/gear';
 import { RACKET_CATALOG, STARTER_RACKET_ID } from '../data/rackets';
 import { STARTING_COINS } from '../data/matches';
-import { DEFAULT_UPGRADES, MAX_UPGRADE_LEVEL } from '../data/upgrades';
+import { DEFAULT_UPGRADES, MAX_UPGRADE_LEVEL, computeEffectiveStats } from '../data/upgrades';
 import { EquippedGear, PlayerRecord, UpgradeLevels, UserProfile } from '../data/types';
 
 export const STORAGE_SCHEMA_VERSION = 1;
@@ -122,6 +122,13 @@ export function sanitizeUserProfile(raw: unknown, fallbackId: string, isGuest: b
       ? Math.max(0, Math.floor(src.coins))
       : STARTING_COINS;
 
+  const upgrades = sanitizeUpgrades(src.upgrades);
+  const maxStamina = computeEffectiveStats({ upgrades, equippedRacketId }).maxStamina;
+  const currentStamina =
+    typeof src.currentStamina === 'number' && Number.isFinite(src.currentStamina)
+      ? Math.max(8, Math.min(maxStamina, Math.round(src.currentStamina)))
+      : maxStamina;
+
   const now = Date.now();
   return {
     id: typeof src.id === 'string' && src.id.length > 0 ? src.id : fallbackId,
@@ -134,12 +141,13 @@ export function sanitizeUserProfile(raw: unknown, fallbackId: string, isGuest: b
           : 'Tay Vot',
     isGuest,
     coins,
+    currentStamina,
     record: sanitizeRecord(src.record),
     ownedRackets,
     equippedRacketId,
     ownedGear,
     equippedGear: sanitizeGear(src.equippedGear, ownedGear),
-    upgrades: sanitizeUpgrades(src.upgrades),
+    upgrades,
     createdAt: typeof src.createdAt === 'number' && Number.isFinite(src.createdAt) ? src.createdAt : now,
     updatedAt: typeof src.updatedAt === 'number' && Number.isFinite(src.updatedAt) ? src.updatedAt : now,
   };

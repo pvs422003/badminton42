@@ -9,9 +9,9 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Pro Badminton 3D</title>
-    <script type="module" crossorigin src="./assets/index-BwaR7ZZD.js"></script>
+    <script type="module" crossorigin src="./assets/index-6q9UuMWc.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/three-C5xUiXNd.js">
-    <link rel="stylesheet" crossorigin href="./assets/index-BME07cuI.css">
+    <link rel="stylesheet" crossorigin href="./assets/index-Dkk0tPT4.css">
   </head>
   <body>
     <div id="app">
@@ -21,7 +21,7 @@
         <header class="hud-topbar">
           <div class="hud-card hud-card--ai">
             <div class="hud-card-row">
-              <span class="hud-name">AI</span>
+              <span id="hud-ai-name" class="hud-name">AI</span>
               <span id="ai-score" class="hud-score">0</span>
             </div>
             <div class="stamina-track">
@@ -136,15 +136,20 @@
 
           <nav class="lobby-nav" aria-label="Dieu huong sanh">
             <button type="button" class="lobby-nav-btn is-active" data-lobby-tab="match">THI DAU</button>
+            <button type="button" class="lobby-nav-btn" data-lobby-tab="friends">BAN BE</button>
             <button type="button" class="lobby-nav-btn" data-lobby-tab="practice">TAP LUYEN</button>
             <button type="button" class="lobby-nav-btn" data-lobby-tab="rackets">VOT</button>
             <button type="button" class="lobby-nav-btn" data-lobby-tab="upgrades">NANG CAP</button>
             <button type="button" class="lobby-nav-btn" data-lobby-tab="gear">TRANG BI</button>
+            <button type="button" class="lobby-nav-btn" data-lobby-tab="consumables">THE LUC</button>
           </nav>
 
           <div class="lobby-top-actions">
+            <button id="lobby-stamina-pill" type="button" class="lobby-stamina-pill">
+              <span id="lobby-stamina-val">TL 100/100</span>
+            </button>
             <div class="lobby-coin-pill">
-              <span id="lobby-coins-val">2,500 XU</span>
+              <span id="lobby-coins-val">600 XU</span>
             </div>
             <button id="lobby-btn-account" type="button" class="lobby-mini-btn">DANG NHAP</button>
             <button id="lobby-btn-fullscreen" type="button" class="lobby-mini-btn">TOAN MAN</button>

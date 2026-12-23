@@ -69,6 +69,17 @@ export interface EquippedGear {
   grip: string;
 }
 
+export interface ConsumableItem {
+  id: string;
+  category: 'drink' | 'food';
+  name: string;
+  price: number;
+  staminaRestore: number;
+  fullRestore?: boolean;
+  accentColor: string;
+  description: string;
+}
+
 export interface PlayerRecord {
   wins: number;
   losses: number;
@@ -83,6 +94,7 @@ export interface UserProfile {
   displayName: string;
   isGuest: boolean;
   coins: number;
+  currentStamina: number;
   record: PlayerRecord;
   ownedRackets: string[];
   equippedRacketId: string;
@@ -128,6 +140,8 @@ export interface PracticeConfig {
   fastStaminaRegen: boolean;
 }
 
+export type MultiplayerRole = 'host' | 'guest';
+
 export interface MatchStartConfig {
   mode: GameMode;
   difficulty: AIDifficulty;
@@ -139,6 +153,10 @@ export interface MatchStartConfig {
   rewardCoins: number;
   practiceAiReturn: boolean;
   practiceFastStamina: boolean;
+  isMultiplayer?: boolean;
+  multiplayerRole?: MultiplayerRole;
+  roomCode?: string;
+  opponentName?: string;
 }
 
 export interface MatchResultSummary {
@@ -151,4 +169,7 @@ export interface MatchResultSummary {
   entryFee: number;
   rewardCoins: number;
   netCoins: number;
+  endingStamina: number;
+  isMultiplayer?: boolean;
+  opponentName?: string;
 }

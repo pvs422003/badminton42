@@ -6,23 +6,30 @@ import {
 } from '../data/matches';
 import { getRacketById } from '../data/rackets';
 import { EquippedGear, MatchTier, PracticeConfig, RacketSpec, UserProfile } from '../data/types';
+import { computeEffectiveStats } from '../data/upgrades';
 import { AIDifficulty } from '../game/constants';
 import { ShowcaseFocus } from '../game/engine';
 import { AuthServicePort } from '../services/authService';
+import { MultiplayerService, RoomStateSnapshot } from '../services/multiplayerService';
 import { ProfileModalController } from './profile';
 import { ShopViewsController } from './shop';
 
-export type LobbyTab = 'match' | 'practice' | 'rackets' | 'upgrades' | 'gear';
+export type LobbyTab = 'match' | 'friends' | 'practice' | 'rackets' | 'upgrades' | 'gear' | 'consumables';
 
 export interface LobbyControllerOptions {
   rootEl: HTMLElement;
   authModalEl: HTMLElement;
   toastEl: HTMLElement;
   auth: AuthServicePort;
+  multiplayer: MultiplayerService;
   isMuted: () => boolean;
   onToggleMute: () => boolean;
   onStartBetMatch: (tier: MatchTier) => void;
   onStartPractice: (config: PracticeConfig) => void;
+  onCreateFriendRoom: (pointsToWin: number) => void;
+  onJoinFriendRoom: (code: string) => void;
+  onStartFriendMatch: () => void;
+  onLeaveFriendRoom: () => void;
   onShowcaseFocusChange: (focus: ShowcaseFocus) => void;
   onShowcaseRotate: (deltaRad: number) => void;
   onPreviewLoadout: (racket: RacketSpec, gear: EquippedGear) => void;
@@ -39,6 +46,8 @@ export class LobbyController {
 
   private activeTab: LobbyTab = 'match';
   private practiceConfig: PracticeConfig = { ...DEFAULT_PRACTICE_CONFIG };
+  private friendPointsToWin = 11;
+  private joinCodeInput = '';
   private previewLabel = '';
   private toastTimer: number | null = null;
   private visible = true;
@@ -48,6 +57,8 @@ export class LobbyController {
 
   private readonly nameEl: HTMLElement;
   private readonly recordEl: HTMLElement;
+  private readonly staminaPillBtn: HTMLButtonElement;
+  private readonly staminaValEl: HTMLElement;
   private readonly coinsEl: HTMLElement;
   private readonly muteBtn: HTMLButtonElement;
   private readonly fullscreenBtn: HTMLButtonElement;
@@ -86,6 +97,8 @@ export class LobbyController {
 
     this.nameEl = this.mustQuery('#lobby-player-name');
     this.recordEl = this.mustQuery('#lobby-player-record');
+    this.staminaPillBtn = this.mustQuery('#lobby-stamina-pill') as HTMLButtonElement;
+    this.staminaValEl = this.mustQuery('#lobby-stamina-val');
     this.coinsEl = this.mustQuery('#lobby-coins-val');
     this.muteBtn = this.mustQuery('#lobby-btn-mute') as HTMLButtonElement;
     this.fullscreenBtn = this.mustQuery('#lobby-btn-fullscreen') as HTMLButtonElement;
@@ -111,6 +124,10 @@ export class LobbyController {
   private bindEvents(): void {
     this.accountBtn.addEventListener('click', () => {
       this.profileModal.open('login');
+    });
+
+    this.staminaPillBtn.addEventListener('click', () => {
+      this.setTab('consumables');
     });
 
     this.rootEl.querySelector('#lobby-profile-trigger')?.addEventListener('click', () => {
@@ -226,6 +243,12 @@ export class LobbyController {
     }
   }
 
+  public syncRoomState(_room: RoomStateSnapshot): void {
+    if (this.visible && this.activeTab === 'friends') {
+      this.renderFriendsTab();
+    }
+  }
+
   public syncMuteLabel(): void {
     this.muteBtn.textContent = this.options.isMuted() ? 'AM: TAT' : 'AM: BAT';
   }
@@ -254,10 +277,18 @@ export class LobbyController {
   }
 
   private renderAll(profile: UserProfile): void {
+    const eff = computeEffectiveStats(profile);
+    const maxTL = Math.round(eff.maxStamina);
+    const curTL = Math.min(maxTL, Math.round(profile.currentStamina));
+    const tlPct = (curTL / Math.max(1, maxTL)) * 100;
+
     this.nameEl.textContent = profile.isGuest
       ? `${profile.displayName.toUpperCase()} (KHACH)`
       : profile.displayName.toUpperCase();
     this.recordEl.textContent = `${profile.record.wins}T - ${profile.record.losses}B | CHUOI ${profile.record.winStreak}`;
+    this.staminaValEl.textContent = `TL ${curTL}/${maxTL}`;
+    this.staminaPillBtn.classList.toggle('is-low', tlPct < 60 && tlPct >= 30);
+    this.staminaPillBtn.classList.toggle('is-critical', tlPct < 30);
     this.coinsEl.textContent = `${profile.coins.toLocaleString('en-US')} XU`;
     this.accountBtn.textContent = profile.isGuest ? 'DANG NHAP' : 'TAI KHOAN';
     this.syncMuteLabel();
@@ -270,12 +301,16 @@ export class LobbyController {
 
     if (this.activeTab === 'match') {
       this.renderMatchTab(profile);
+    } else if (this.activeTab === 'friends') {
+      this.renderFriendsTab();
     } else if (this.activeTab === 'practice') {
       this.renderPracticeTab();
     } else if (this.activeTab === 'rackets') {
       this.shopViews.renderRacketShop(this.contentEl, profile);
     } else if (this.activeTab === 'upgrades') {
       this.shopViews.renderUpgradesPanel(this.contentEl, profile);
+    } else if (this.activeTab === 'consumables') {
+      this.shopViews.renderConsumablesShop(this.contentEl, profile);
     } else {
       this.shopViews.renderGearShop(this.contentEl, profile);
     }
@@ -283,13 +318,32 @@ export class LobbyController {
 
   private renderMatchTab(profile: UserProfile): void {
     const lowFunds = profile.coins < RELIEF_COINS_THRESHOLD;
+    const maxTL = Math.round(computeEffectiveStats(profile).maxStamina);
+    const curTL = Math.min(maxTL, Math.round(profile.currentStamina));
+    const lowStamina = curTL < maxTL * 0.55;
 
     this.contentEl.innerHTML = `
       <div class="tab-panel">
         <div class="tab-panel-head">
           <h2 class="tab-title">THI DAU DAT CUOC</h2>
-          <span class="tab-sub">Chon hang phong phu hop voi so du va trinh do</span>
+          <span class="tab-sub">Chon hang phong phu hop voi so du va the luc</span>
         </div>
+
+        ${
+          lowStamina
+            ? `
+          <div class="stamina-warn-card">
+            <div>
+              <div class="stamina-warn-title">THE LUC THAP (${curTL}/${maxTL} TL)</div>
+              <div class="stamina-warn-desc">Mua nuoc hoac do an de hoi phuc the luc truoc khi dau tiep.</div>
+            </div>
+            <button type="button" class="lobby-btn lobby-btn--primary" id="btn-go-consumables">
+              MUA DO AN / NUOC
+            </button>
+          </div>
+        `
+            : ''
+        }
 
         ${
           lowFunds
@@ -343,6 +397,10 @@ export class LobbyController {
         </div>
       </div>
     `;
+
+    this.contentEl.querySelector('#btn-go-consumables')?.addEventListener('click', () => {
+      this.setTab('consumables');
+    });
 
     this.contentEl.querySelector('#btn-claim-relief')?.addEventListener('click', () => {
       const res = this.auth.claimReliefCoins();
@@ -441,6 +499,177 @@ export class LobbyController {
 
     this.contentEl.querySelector('#btn-launch-practice')?.addEventListener('click', () => {
       this.options.onStartPractice({ ...this.practiceConfig });
+    });
+  }
+
+  private renderFriendsTab(): void {
+    const room = this.options.multiplayer.getState();
+    const pointOptions = [7, 11, 15, 21];
+    const inRoom = room.status === 'creating' || room.status === 'waiting' || room.status === 'joining' || room.status === 'connected';
+
+    if (inRoom) {
+      const isHost = room.role === 'host';
+      const peerName = room.peerInfo ? room.peerInfo.displayName : '';
+      const peerRacket = room.peerInfo ? getRacketById(room.peerInfo.racketId).name : '';
+
+      this.contentEl.innerHTML = `
+        <div class="tab-panel">
+          <div class="tab-panel-head">
+            <h2 class="tab-title">PHONG SOLO BAN BE</h2>
+            <span class="tab-sub">${isHost ? 'Ban la Chu phong' : 'Ban la Khach vao phong'}</span>
+          </div>
+
+          <div class="room-active-card">
+            <div class="room-code-box">
+              <span class="room-code-label">MA PHONG</span>
+              <strong class="room-code-val">${room.roomCode}</strong>
+              <button type="button" class="lobby-mini-btn" id="btn-copy-room">SAO CHEP MA</button>
+            </div>
+
+            <div class="room-status-line">${room.message}</div>
+
+            <div class="room-meta-row">
+              <span>So diem thang: <strong>${room.pointsToWin} DIEM</strong></span>
+              <span>Trang thai: <strong>${room.status === 'connected' ? 'DA KET NOI' : 'DANG CHO'}</strong></span>
+            </div>
+
+            ${
+              room.status === 'connected'
+                ? `
+              <div class="room-peer-card">
+                <div class="room-peer-name">DOI THU: ${peerName || 'BAN BE'}</div>
+                <div class="room-peer-sub">${peerRacket ? `Vot: ${peerRacket}` : 'Dang dong bo trang bi...'}</div>
+              </div>
+            `
+                : ''
+            }
+
+            <div class="room-actions-row">
+              ${
+                isHost
+                  ? `
+                <button
+                  type="button"
+                  class="lobby-btn lobby-btn--secondary"
+                  id="btn-start-pvp"
+                  ${room.status === 'connected' ? '' : 'disabled'}
+                >
+                  ${room.status === 'connected' ? 'BAT DAU TRAN SOLO' : 'CHO BAN BE VAO...'}
+                </button>
+              `
+                  : `
+                <div class="room-wait-note">
+                  ${room.status === 'connected' ? 'Dang cho chu phong bam Bat dau...' : 'Dang ket noi toi chu phong...'}
+                </div>
+              `
+              }
+              <button type="button" class="lobby-btn lobby-btn--danger" id="btn-leave-room">
+                ROI PHONG
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      this.contentEl.querySelector('#btn-copy-room')?.addEventListener('click', () => {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          void navigator.clipboard.writeText(room.roomCode).then(() => {
+            this.showToast(`Da sao chep ma phong ${room.roomCode}`, 'good');
+          });
+        } else {
+          this.showToast(`Ma phong cua ban: ${room.roomCode}`, 'good');
+        }
+      });
+
+      this.contentEl.querySelector('#btn-start-pvp')?.addEventListener('click', () => {
+        this.options.onStartFriendMatch();
+      });
+
+      this.contentEl.querySelector('#btn-leave-room')?.addEventListener('click', () => {
+        this.options.onLeaveFriendRoom();
+      });
+      return;
+    }
+
+    this.contentEl.innerHTML = `
+      <div class="tab-panel">
+        <div class="tab-panel-head">
+          <h2 class="tab-title">DAU SOLO VOI BAN BE</h2>
+          <span class="tab-sub">Tao phong lay ma hoac nhap ma phong de solo 1v1 truc tiep</span>
+        </div>
+
+        ${room.status === 'error' && room.message ? `<div class="auth-error-msg">${room.message}</div>` : ''}
+
+        <div class="friend-grid">
+          <div class="practice-card">
+            <div class="practice-label">TAO PHONG MOI</div>
+            <div class="practice-hint">Chon so diem thang roi gui ma 6 ky tu cho ban be</div>
+            <div class="filter-pills">
+              ${pointOptions
+                .map(
+                  (pts) => `
+                <button type="button" class="filter-pill ${pts === this.friendPointsToWin ? 'is-active' : ''}" data-pvp-pts="${pts}">
+                  ${pts} DIEM
+                </button>
+              `
+                )
+                .join('')}
+            </div>
+            <button type="button" class="lobby-btn lobby-btn--primary" id="btn-create-room">
+              TAO PHONG SOLO
+            </button>
+          </div>
+
+          <div class="practice-card">
+            <div class="practice-label">VAO PHONG BANG MA</div>
+            <div class="practice-hint">Nhap ma phong 6 ky tu do ban be gui</div>
+            <form id="join-room-form" class="join-room-form">
+              <input
+                type="text"
+                id="input-room-code"
+                class="room-code-input"
+                maxlength="6"
+                placeholder="VI DU: BD7K4M"
+                value="${this.joinCodeInput}"
+                required
+              />
+              <button type="submit" class="lobby-btn lobby-btn--secondary">
+                VAO PHONG
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.contentEl.querySelectorAll<HTMLButtonElement>('[data-pvp-pts]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pts = Number(btn.dataset.pvpPts);
+        if (Number.isFinite(pts)) {
+          this.friendPointsToWin = pts;
+          this.renderFriendsTab();
+        }
+      });
+    });
+
+    this.contentEl.querySelector('#btn-create-room')?.addEventListener('click', () => {
+      this.options.onCreateFriendRoom(this.friendPointsToWin);
+    });
+
+    const inputEl = this.contentEl.querySelector<HTMLInputElement>('#input-room-code');
+    inputEl?.addEventListener('input', () => {
+      inputEl.value = inputEl.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      this.joinCodeInput = inputEl.value;
+    });
+
+    this.contentEl.querySelector<HTMLFormElement>('#join-room-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const code = inputEl?.value.trim() ?? '';
+      if (code.length < 4) {
+        this.showToast('Vui long nhap ma phong hop le.', 'warn');
+        return;
+      }
+      this.options.onJoinFriendRoom(code);
     });
   }
 }
